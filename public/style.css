@@ -646,3 +646,12 @@ body.busy .box { border-color: var(--accent-line); }
 }
 .linkish:hover { filter: brightness(1.1); }
 body.view-settings #settings-btn { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
+.or-actions { display: flex; gap: 8px; margin-top: 10px; }
+.or-actions .btn.small { flex: 0 0 auto; }
+#or-keep { margin-top: 12px; }
+@media (max-width: 760px) {
+	.set-lead, .set-panel h3, #dlg-sub { display: none; }
+	.set-top { padding-top: 12px; }
+	.dlg-head h2 { font-size: 20px; }
+	.set-nav { margin-bottom: 14px; }
+}
