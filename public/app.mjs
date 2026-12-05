@@ -3,7 +3,7 @@
 // every message and stream its event log into the chat. Nothing of the agent
 // runs outside the page, and there is no server: this is all static files. The
 // OpenRouter key and the network choice live in the browser (settings dialog).
-import { createKernel, NetStack } from "./sdk/web.mjs";
+import { createKernel, NetStack } from "./vm/web.mjs";
 import { fetchBackend } from "./net-fetch.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -40,7 +40,6 @@ provider = "openrouter"
 
 // ---- settings (browser-side only) ----------------------------------------
 const SETTINGS_KEY = "bayang.settings";
-const WISP_PUBLIC = "wss://wisp.mercurywork.shop/"; // MercuryWorkshop's public demo server
 const DEFAULT_MODEL = "stealth/tinsel-alpha";
 // Guest-visible plain-HTTP host -> the https origin the page's fetch() replays it against.
 const FETCH_HOSTS = { "openrouter.ai": "https://openrouter.ai" };
@@ -49,14 +48,13 @@ const FETCH_BASE_URL = "http://openrouter.ai/api/v1";
 function loadSettings() {
 	let s = {};
 	try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"); } catch {}
-	return { key: s.key || "", net: s.net || "fetch", wisp: s.wisp || "", model: s.model || "" };
+	return { key: s.key || "", net: s.net === "custom" ? "custom" : "fetch", wisp: s.wisp || "", model: s.model || "" };
 }
 function saveSettings(patch) {
 	localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...loadSettings(), ...patch }));
 }
 document.body.dataset.net = loadSettings().net;
 function wispUrlFor(s) {
-	if (s.net === "mercury") return WISP_PUBLIC;
 	if (s.net === "custom") return s.wisp.trim();
 	return "";
 }

@@ -11,6 +11,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "serve": "python3 -m http.server 8791 --bind 127.0.0.1 --directory dist",
+    "deploy": "node scripts/deploy.mjs",
     "test:ui": "node test/m-ui.mjs",
     "test:mobile": "node test/mobile.mjs",
     "test:net": "node test/net-fetch.test.mjs"
