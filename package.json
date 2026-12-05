@@ -13,9 +13,6 @@
     "serve": "python3 -m http.server 8791 --bind 127.0.0.1 --directory dist",
     "test:ui": "node test/m-ui.mjs",
     "test:mobile": "node test/mobile.mjs",
-    "test:run": "node test/m-run.mjs",
-    "test:turn": "node test/m-turn.mjs",
-    "test:check": "node test/m-check.mjs",
     "test:net": "node test/net-fetch.test.mjs"
   },
   "dependencies": {

@@ -2,7 +2,7 @@
 // main-thread responsiveness while a turn runs.   APP_URL=… node test/e2e-extra.mjs
 import fs from "node:fs";
 import { chromium } from "playwright-core";
-const URL = process.env.APP_URL || "http://127.0.0.1:8792/";
+const URL = process.env.APP_URL || "http://127.0.0.1:8791/";
 let key = process.env.OPENROUTER_API_KEY || /^OPENROUTER_API_KEY=(.*)$/m.exec(fs.readFileSync(".env", "utf8"))?.[1]?.replace(/^"|"$/g, "") || "";
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || chromium.executablePath(), headless: true, args: ["--no-sandbox"] });
 const ctx = await browser.newContext();
