@@ -1,38 +1,46 @@
 /* unkernel · kelir — design system.
    Tokens first, then layout, then components. Dark by default, light by system preference. */
 
+/* Theme: wayang kulit. The page is the kelir, the lit cloth screen; the agent is
+   the shadow play on it. Dark = the theatre at night with the blencong (oil lamp)
+   behind the screen; light = the cloth by day. Gold is lamplight, sogan brown is batik. */
 :root {
 	color-scheme: dark;
-	--bg: #090b0e;
-	--bg-glow: rgba(94, 234, 212, .07);
-	--surface: #11141a;
-	--surface-2: #171b22;
-	--surface-3: #1e232c;
-	--code-bg: #0b0d11;
-	--line: rgba(255, 255, 255, .075);
-	--line-strong: rgba(255, 255, 255, .14);
-	--text: #e9ecf1;
-	--text-2: #b4bbc7;
-	--dim: #858d9b;
-	--accent: #5eead4;
-	--accent-2: #7dd3fc;
-	--accent-ink: #052e2a;
-	--accent-soft: rgba(94, 234, 212, .12);
-	--accent-line: rgba(94, 234, 212, .32);
-	--user-bg: linear-gradient(180deg, rgba(94, 234, 212, .15), rgba(94, 234, 212, .09));
-	--user-line: rgba(94, 234, 212, .22);
-	--ok: #34d399;
-	--warn: #fbbf24;
-	--err: #fb7185;
-	--err-soft: rgba(251, 113, 133, .11);
-	--shadow: 0 1px 0 rgba(255, 255, 255, .04) inset, 0 10px 32px -12px rgba(0, 0, 0, .7);
-	--shadow-pop: 0 24px 64px -16px rgba(0, 0, 0, .8), 0 0 0 1px var(--line-strong);
-	--hl-kw: #c4a7ff;
-	--hl-str: #9ae6a3;
-	--hl-num: #f2b880;
-	--hl-cmt: #6b7585;
-	--hl-var: #7dd3fc;
+	--bg: #0f0a07;
+	--bg-glow: rgba(240, 160, 60, .08);
+	--lamp: rgba(255, 176, 72, .3);
+	--weave: transparent;
+	--puppet: #060302;
+	--rim: rgba(255, 190, 100, .55);
+	--surface: #19120d;
+	--surface-2: #211810;
+	--surface-3: #2b1f15;
+	--code-bg: #0c0805;
+	--line: rgba(255, 220, 170, .085);
+	--line-strong: rgba(255, 220, 170, .17);
+	--text: #f4eadb;
+	--text-2: #d0c2ab;
+	--dim: #9b8c75;
+	--accent: #e8b04f;
+	--accent-2: #e09a45;
+	--accent-ink: #2a1706;
+	--accent-soft: rgba(232, 176, 79, .12);
+	--accent-line: rgba(232, 176, 79, .36);
+	--user-bg: linear-gradient(180deg, rgba(190, 105, 40, .26), rgba(150, 80, 30, .16));
+	--user-line: rgba(232, 150, 70, .3);
+	--ok: #8bc47a;
+	--warn: #f0b441;
+	--err: #ec7060;
+	--err-soft: rgba(236, 112, 96, .12);
+	--shadow: 0 1px 0 rgba(255, 220, 170, .05) inset, 0 10px 32px -12px rgba(0, 0, 0, .75);
+	--shadow-pop: 0 24px 64px -16px rgba(0, 0, 0, .85), 0 0 0 1px var(--line-strong);
+	--hl-kw: #f0a06a;
+	--hl-str: #a8d08d;
+	--hl-num: #e8c26a;
+	--hl-cmt: #86775f;
+	--hl-var: #7fc4d6;
 	--font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	--serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "Noto Serif", Georgia, serif;
 	--mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
 	--r-sm: 8px;
 	--r-md: 12px;
@@ -49,35 +57,39 @@
 @media (prefers-color-scheme: light) {
 	:root {
 		color-scheme: light;
-		--bg: #f5f6f8;
-		--bg-glow: rgba(13, 148, 136, .08);
-		--surface: #ffffff;
-		--surface-2: #f4f5f7;
-		--surface-3: #eceef2;
-		--code-bg: #f7f8fa;
-		--line: rgba(15, 23, 42, .09);
-		--line-strong: rgba(15, 23, 42, .17);
-		--text: #14181f;
-		--text-2: #3b4350;
-		--dim: #6b7482;
-		--accent: #0d9488;
-		--accent-2: #0284c7;
-		--accent-ink: #ffffff;
-		--accent-soft: rgba(13, 148, 136, .1);
-		--accent-line: rgba(13, 148, 136, .34);
-		--user-bg: linear-gradient(180deg, rgba(13, 148, 136, .13), rgba(13, 148, 136, .08));
-		--user-line: rgba(13, 148, 136, .22);
-		--ok: #059669;
-		--warn: #b45309;
-		--err: #e11d48;
-		--err-soft: rgba(225, 29, 72, .08);
-		--shadow: 0 1px 2px rgba(15, 23, 42, .06), 0 10px 28px -14px rgba(15, 23, 42, .22);
-		--shadow-pop: 0 24px 64px -20px rgba(15, 23, 42, .4), 0 0 0 1px var(--line-strong);
-		--hl-kw: #7c3aed;
-		--hl-str: #15803d;
-		--hl-num: #b45309;
-		--hl-cmt: #8b94a3;
-		--hl-var: #0369a1;
+		--bg: #f6eedd;
+		--bg-glow: rgba(255, 190, 90, .22);
+		--lamp: rgba(255, 190, 80, .3);
+		--weave: rgba(110, 70, 20, .03);
+		--puppet: #24140a;
+		--rim: rgba(150, 80, 20, .5);
+		--surface: #fbf4e4;
+		--surface-2: #f4ead4;
+		--surface-3: #ecdfc4;
+		--code-bg: #f8f0de;
+		--line: rgba(80, 45, 10, .12);
+		--line-strong: rgba(80, 45, 10, .22);
+		--text: #2a1a0d;
+		--text-2: #52391f;
+		--dim: #84694a;
+		--accent: #a8641a;
+		--accent-2: #b8651c;
+		--accent-ink: #fff8ea;
+		--accent-soft: rgba(168, 100, 26, .12);
+		--accent-line: rgba(168, 100, 26, .4);
+		--user-bg: linear-gradient(180deg, rgba(168, 100, 26, .17), rgba(168, 100, 26, .1));
+		--user-line: rgba(168, 100, 26, .28);
+		--ok: #4d7a2a;
+		--warn: #a8641a;
+		--err: #b4402f;
+		--err-soft: rgba(180, 64, 47, .09);
+		--shadow: 0 1px 2px rgba(80, 45, 10, .08), 0 10px 28px -14px rgba(80, 45, 10, .3);
+		--shadow-pop: 0 24px 64px -20px rgba(60, 30, 5, .45), 0 0 0 1px var(--line-strong);
+		--hl-kw: #9a3d1c;
+		--hl-str: #4d7a2a;
+		--hl-num: #a06a10;
+		--hl-cmt: #9a8466;
+		--hl-var: #1f6f86;
 	}
 }
 
@@ -130,7 +142,7 @@ header {
 	z-index: 5;
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.mark { width: 28px; height: 28px; flex: 0 0 auto; display: block; filter: drop-shadow(0 4px 12px rgba(94, 234, 212, .25)); }
+.mark { width: 28px; height: 28px; flex: 0 0 auto; display: block; filter: drop-shadow(0 4px 12px rgba(240, 150, 50, .3)); }
 .brand h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; }
 .brand h1 span { color: var(--dim); font-weight: 500; }
 .spacer { flex: 1 1 auto; }
@@ -309,7 +321,7 @@ main {
 
 /* ---------- empty state ---------- */
 #empty { margin: auto; padding: 4vh 4px 2vh; text-align: center; max-width: 640px; animation: rise .5s var(--ease) both; }
-#empty .hero-mark { width: 64px; height: 64px; margin: 0 auto 18px; display: block; filter: drop-shadow(0 12px 32px rgba(94, 234, 212, .3)); }
+#empty .hero-mark { width: 96px; height: 128px; display: block; position: relative; ; }
 #empty h2 { margin: 0 0 10px; text-wrap: balance; font-size: clamp(24px, 4.4vw, 32px); line-height: 1.15; letter-spacing: -.025em; font-weight: 700; }
 #empty h2 em { font-style: normal; background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 #empty p { margin: 0 auto 18px; color: var(--dim); max-width: 46ch; font-size: 15px; text-wrap: balance; }
@@ -404,7 +416,7 @@ textarea#prompt:disabled { opacity: .55; }
 }
 #boot.done { opacity: 0; visibility: hidden; pointer-events: none; }
 #boot .card { width: min(440px, 100%); max-height: 100%; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
-#boot .boot-mark { width: 72px; height: 72px; animation: float 3.2s ease-in-out infinite; filter: drop-shadow(0 14px 36px rgba(94, 234, 212, .32)); }
+#boot .boot-mark { width: 54px; height: 72px; display: block; position: relative; }
 @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
 #boot h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; font-weight: 650; }
 #boot .bar { width: 100%; height: 3px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
@@ -425,7 +437,7 @@ dialog#settings {
 	background: var(--surface); color: var(--text); border: 0; border-radius: var(--r-xl); box-shadow: var(--shadow-pop);
 }
 dialog#settings[open] { animation: pop .28s var(--ease) both; }
-dialog#settings::backdrop { background: rgba(4, 6, 9, .62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: fade .25s both; }
+dialog#settings::backdrop { background: rgba(14, 7, 2, .68); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: fade .25s both; }
 @keyframes pop { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 #settings-form { padding: 22px; }
@@ -541,3 +553,42 @@ body.busy .box { border-color: var(--accent-line); }
 /* The status pill only appears when something needs attention; otherwise it is
    kept for assistive tech and tests but not shown. */
 #status:not(.err) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; white-space: nowrap; }
+
+
+/* ================= wayang accents (kept quiet) ================= */
+/* The only motifs: the gunungan puppet as the mark, a warm lamp-lit palette,
+   and a faint glow behind the hero. No ornament, no texture, no flicker. */
+.brand h1 { font-size: 15px; }
+.stage { position: relative; display: grid; place-items: center; margin: 0 auto; }
+#empty .stage { width: 120px; height: 84px; margin-bottom: 14px; }
+#boot .stage { width: 96px; height: 76px; }
+#empty .hero-mark { width: 40px; height: 54px; display: block; position: relative; opacity: .92; }
+#boot .boot-mark { width: 32px; height: 43px; display: block; position: relative; opacity: .92; }
+.lamp {
+	position: absolute; left: 50%; top: 50%; width: 150px; height: 150px; margin: -75px 0 0 -75px; border-radius: 50%;
+	background: radial-gradient(circle, var(--lamp) 0%, transparent 68%);
+	pointer-events: none;
+}
+.kicker { display: none !important; }
+
+/* agent avatar: flat gunungan on the accent, no glow */
+.msg.agent .who::before {
+	width: 13px; height: 16px;
+	--glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 64'%3E%3Cpath fill-rule='evenodd' d='M24 2C26 10 36 14 41 26 45 38 45 54 41 62L7 62C3 54 3 38 7 26 12 14 22 10 24 2ZM17 62V47C17 41 20 38 24 38 28 38 31 41 31 47V62Z'/%3E%3C/svg%3E");
+}
+.msg.agent .who { background: var(--accent); box-shadow: none; }
+
+#boot { background: radial-gradient(700px 420px at 50% 30%, var(--bg-glow), transparent 70%), var(--bg); }
+#boot h2 { font-size: 18px; }
+@media (max-width: 640px) {
+	#empty .stage { width: 110px; height: 72px; }
+	.msg.agent .who::before { width: 11px; height: 14px; }
+}
+
+/* one mark everywhere: header, hero, boot, dialog, and the agent avatar all use the same tile */
+.msg.agent .who { background: url("data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Cdefs%3E%3ClinearGradient%20id=%27g%27%20x1=%270%27%20y1=%270%27%20x2=%271%27%20y2=%271%27%3E%3Cstop%20offset=%270%27%20stop-color=%27%23f6cc72%27/%3E%3Cstop%20offset=%271%27%20stop-color=%27%23ea8a38%27/%3E%3C/linearGradient%3E%3Cmask%20id=%27m%27%20maskUnits=%27userSpaceOnUse%27%20x=%270%27%20y=%270%27%20width=%2748%27%20height=%2764%27%3E%3Crect%20width=%2748%27%20height=%2764%27%20fill=%27%23000%27/%3E%3Cpath%20d=%27M24%202%20C26%2010%2036%2014%2041%2026%20C45%2038%2045%2054%2041%2062%20L7%2062%20C3%2054%203%2038%207%2026%20C12%2014%2022%2010%2024%202%20Z%27%20fill=%27%23fff%27/%3E%3Cpath%20d=%27M24%2036V14M24%2029q-6-1-8-7M24%2029q6-1%208-7%27%20fill=%27none%27%20stroke=%27%23000%27%20stroke-width=%273%27%20stroke-linecap=%27round%27/%3E%3Cpath%20d=%27M17%2062%20V47%20C17%2041%2020%2038%2024%2038%20C28%2038%2031%2041%2031%2047%20V62%20Z%27%20fill=%27%23000%27/%3E%3C/mask%3E%3C/defs%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%279%27%20fill=%27url%28%23g%29%27/%3E%3Cg%20transform=%27translate%287.4%204.2%29%20scale%28.36%29%27%3E%3Cpath%20d=%27M24%202%20C26%2010%2036%2014%2041%2026%20C45%2038%2045%2054%2041%2062%20L7%2062%20C3%2054%203%2038%207%2026%20C12%2014%2022%2010%2024%202%20Z%27%20fill=%27%232a1706%27%20mask=%27url%28%23m%29%27/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat; border-radius: 8px; box-shadow: none; }
+.msg.agent .who::before { display: none; }
+#empty .hero-mark { width: 56px; height: 56px; opacity: 1; filter: drop-shadow(0 6px 18px rgba(240, 150, 50, .25)); }
+#boot .boot-mark { width: 48px; height: 48px; opacity: 1; filter: drop-shadow(0 6px 18px rgba(240, 150, 50, .25)); }
+#empty .stage { height: 90px; }
+@media (max-width: 640px) { #empty .hero-mark { width: 48px; height: 48px; } #empty .stage { height: 76px; } }
