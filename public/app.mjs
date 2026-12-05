@@ -78,7 +78,6 @@ function loadSettings() {
 	const provider = s.provider === "local" ? "local" : s.provider === "opencode-go" && s.net === "custom" ? "opencode-go" : "openrouter";
 	return {
 		key: s.key || "",
-		goKey: s.goKey || "",
 		goAuth: s.goAuth && s.goAuth.access ? s.goAuth : null, // { access, refresh, expires } from the sign-in
 		goPending: s.goPending && s.goPending.code ? s.goPending : null, // a code waiting to be exchanged at boot
 		provider,
@@ -296,7 +295,7 @@ function goStatus(text, cls = "") {
 	el.className = "or-status" + (cls ? " " + cls : "");
 }
 function paintGo(replacing = false) {
-	const has = !!(goForm.auth || goForm.pending || $("set-go-key").value.trim());
+	const has = !!(goForm.auth || goForm.pending);
 	$("go-connected").classList.toggle("hidden", !has || replacing);
 	$("go-setup").classList.toggle("hidden", has && !replacing);
 	$("go-keep-wrap").classList.toggle("hidden", !(has && replacing));
@@ -304,7 +303,6 @@ function paintGo(replacing = false) {
 	if (replacing) return;
 	if (goForm.pending) goStatus("Address accepted. Press Save to finish signing in.", "ok");
 	else if (goForm.auth) goStatus("Signed in with OpenCode · renews itself" + (goForm.auth.expires ? ` · current token until ${new Date(goForm.auth.expires).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""), "ok");
-	else goStatus("API key saved", "ok");
 }
 async function goStart() {
 	const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -359,12 +357,12 @@ async function goTokenRequest(fields) {
 }
 async function goFinishSignIn(pending) {
 	const auth = await goTokenRequest({ grant_type: "authorization_code", code: pending.code, code_verifier: pending.verifier, redirect_uri: pending.redirect });
-	saveSettings({ goAuth: auth, goPending: null, goKey: "" });
+	saveSettings({ goAuth: auth, goPending: null });
 	return auth;
 }
 /** The key for this turn; refreshes a token that is close to its end. */
 async function goCurrentKey() {
-	if (!cfg.goAuth) return cfg.goKey;
+	if (!cfg.goAuth) throw new Error("Not signed in to OpenCode. Open Settings and sign in.");
 	if (cfg.goAuth.expires && cfg.goAuth.expires - Date.now() < 5 * 60 * 1000) {
 		try {
 			const fresh = await goTokenRequest({ grant_type: "refresh_token", refresh_token: cfg.goAuth.refresh });
@@ -391,7 +389,6 @@ $("go-replace").addEventListener("click", () => { goStatus(""); paintGo(true); }
 $("go-keep").addEventListener("click", () => paintGo(false));
 $("go-disconnect").addEventListener("click", () => {
 	goForm = { auth: null, pending: null, cleared: true };
-	$("set-go-key").value = "";
 	paintGo(false);
 	toast("Signed out of this form. Save to apply.");
 });
@@ -494,7 +491,6 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	for (const r of settingsEl.querySelectorAll('input[name="src"]')) r.checked = r.value === s.provider;
 	paintSource();
 	$("set-key").value = s.key;
-	$("set-go-key").value = s.goKey;
 	goForm = { auth: s.goAuth, pending: s.goPending, cleared: false };
 	$("go-paste-row").classList.add("hidden");
 	paintGo(false);
@@ -562,11 +558,10 @@ $("settings-form").addEventListener("submit", (e) => {
 	e.preventDefault();
 	const provider = sourceOf();
 	const key = $("set-key").value.trim();
-	const goKey = $("set-go-key").value.trim();
 	const net = provider === "local" ? "fetch" : provider === "opencode-go" ? "custom" : settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
 	const wisp = $("set-wisp").value.trim();
 	const problem = provider === "openrouter" && !key ? "An OpenRouter API key is required."
-		: provider === "opencode-go" && !goKey && !goForm.auth && !goForm.pending ? "Sign in with OpenCode, or paste an OpenCode Go API key."
+		: provider === "opencode-go" && !goForm.auth && !goForm.pending ? "Sign in with OpenCode first."
 		: net === "custom" && !/^wss?:\/\//i.test(wisp) ? "The Wisp URL must start with wss:// (or ws://)."
 		: (net === "custom" && location.protocol === "https:" && /^ws:\/\//i.test(wisp) && !isLocalWisp(wisp))
 			? "An https page can use a plain ws:// server only on this machine (127.0.0.1 or localhost); any other host needs wss://."
@@ -582,7 +577,7 @@ $("settings-form").addEventListener("submit", (e) => {
 	}
 	// Switching source drops the other source's saved model id.
 	const switched = provider !== loadSettings().provider;
-	saveSettings({ provider, key, goKey, goAuth: goForm.auth, goPending: goForm.pending, net, wisp, ...(switched ? { model: "" } : {}) });
+	saveSettings({ provider, key, goAuth: goForm.auth, goPending: goForm.pending, net, wisp, ...(switched ? { model: "" } : {}) });
 	// The dialog was opened only to get the local-network grant. *This* click is
 	// the gesture Chrome answers, so the socket is raised here and the boot runs
 	// straight away: a reload would throw the gesture away.
@@ -1204,12 +1199,6 @@ $("suggest").addEventListener("click", (e) => {
 const toBottomEl = $("to-bottom");
 $("main").addEventListener("scroll", () => toBottomEl.classList.toggle("show", !atBottom(220)), { passive: true });
 toBottomEl.addEventListener("click", () => scrollDown(true));
-$("set-go-eye").addEventListener("click", () => {
-	const inp = $("set-go-key");
-	const show = inp.type === "password";
-	inp.type = show ? "text" : "password";
-	$("set-go-eye").querySelector("use").setAttribute("href", show ? "#i-eyeoff" : "#i-eye");
-});
 $("set-eye").addEventListener("click", () => {
 	const k = $("set-key");
 	const show = k.type === "password";
@@ -1317,7 +1306,7 @@ async function imageSource() {
 // ---- boot ----------------------------------------------------------------
 async function main() {
 	const settings = loadSettings();
-	if (settings.provider === "openrouter" && !settings.key || settings.provider === "opencode-go" && !settings.goKey && !settings.goAuth && !settings.goPending) {
+	if (settings.provider === "openrouter" && !settings.key || settings.provider === "opencode-go" && !settings.goAuth && !settings.goPending) {
 		bootEl.classList.add("hidden");
 		setStatus("choose a model", "err", "setup");
 		openSettings({ required: true });

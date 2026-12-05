@@ -663,4 +663,4 @@ body.view-settings #settings-btn { color: var(--accent); background: var(--accen
 .field .lbl.sub { margin: 0 0 6px; text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
 #set-go-key { width: 100%; height: 46px; padding: 0 46px 0 14px; background: var(--code-bg); border: 1px solid var(--line-strong); border-radius: var(--r-md); font: 13.5px var(--mono); outline: none; }
 #set-go-key:focus { border-color: var(--accent-line); box-shadow: 0 0 0 4px var(--accent-soft); }
-@media (max-width: 640px) { .brand .mark { display: none; } }
+@media (max-width: 640px) { :root { --gutter: 0px; } .msg.agent .who { display: none; } }
