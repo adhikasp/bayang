@@ -438,6 +438,7 @@ const GOA = {
 	origin: "https://opencode.ai",
 	code: "https://opencode.ai/console/auth/device/code",
 	token: "https://opencode.ai/console/auth/device/token",
+	orgs: "https://opencode.ai/console/api/orgs",
 	client: "https://opencode.ai/oauth/opencode/client.json",
 	grant: "urn:ietf:params:oauth:grant-type:device_code",
 };
@@ -453,7 +454,7 @@ function paintGo() {
 	const has = !!goForm.auth;
 	$("go-connected").classList.toggle("hidden", !has);
 	$("go-setup").classList.toggle("hidden", has);
-	if (has) goStatus("Signed in with OpenCode · renews itself" + (goForm.auth.expires ? ` · current token until ${new Date(goForm.auth.expires).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""), "ok");
+	if (has) goStatus(`Signed in with OpenCode${goForm.auth.orgName ? ` · ${goForm.auth.orgName}` : ""} · renews itself` + (goForm.auth.expires ? ` · current token until ${new Date(goForm.auth.expires).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""), "ok");
 	else goStatus("");
 }
 $("go-disconnect").addEventListener("click", () => {
@@ -475,14 +476,53 @@ async function goPost(url, fields) {
 	try { json = JSON.parse(m[1]); } catch {}
 	return { status: Number(m[2]), json };
 }
-const goTokens = (j, prevRefresh = "") => ({
-	access: j.access_token,
-	refresh: j.refresh_token || prevRefresh,
-	expires: j.expires_in ? Date.now() + Number(j.expires_in) * 1000 : 0,
-});
+/** One authenticated GET, run as curl in the guest (the console answers no CORS). */
+async function goGet(url, token) {
+	const r = await sh(
+		`curl -sS -m 40 "$GO_URL" -H "authorization: Bearer $GO_TOKEN" -w '\n@@%{http_code}'`,
+		{ env: { GO_URL: url, GO_TOKEN: token } },
+	);
+	const m = /^([\s\S]*?)\n@@(\d+)/.exec(r.out);
+	if (!m) throw new Error("Could not reach opencode.ai from the guest: " + r.out.slice(0, 160));
+	let json = {};
+	try { json = JSON.parse(m[1]); } catch {}
+	return { status: Number(m[2]), json };
+}
+/**
+ * Go inference refuses a token it cannot tie to a workspace (403 "Workspace selection
+ * is required"), so the workspace id travels in `x-opencode-org-id`. opencode asks for the
+ * sign-in with `supports_org_scope`, which puts `org_id` in the token; a token minted
+ * without it (an older sign-in in this tab) gets its workspace from the Console's org list,
+ * which is what opencode itself does after a device sign-in.
+ */
+async function goWorkspace(auth) {
+	if (auth.orgID) return auth;
+	const r = await goGet(GOA.orgs, auth.access);
+	const list = Array.isArray(r.json) ? r.json : [];
+	if (r.status !== 200 || !list.length)
+		throw new Error("OpenCode named no workspace for this sign-in: " + (r.json.error_description || r.json.error || (r.json.message ?? `HTTP ${r.status}`)));
+	const ordered = [...list].sort((a, b) => String(a.name).localeCompare(String(b.name)) || String(a.id).localeCompare(String(b.id)));
+	// opencode's own rule after a device sign-in: the first org by name.
+	const org = ordered[0];
+	return { ...auth, orgID: org.id, orgName: org.name };
+}
+// A refresh response may or may not carry `org_id`: keep the workspace already known for
+// that org, and let goWorkspace() look it up when the token names none at all.
+function goTokens(j, prev = {}) {
+	const orgID = j.org_id || prev.orgID || "";
+	return {
+		access: j.access_token,
+		refresh: j.refresh_token || prev.refresh || "",
+		expires: j.expires_in ? Date.now() + Number(j.expires_in) * 1000 : 0,
+		...(orgID ? { orgID } : {}),
+		...(orgID && j.org_id === prev.orgID && prev.orgName ? { orgName: prev.orgName } : {}),
+	};
+}
 /** Show a code, wait for the approval. Resolves with the tokens; throws a sentence. */
 async function goSignIn() {
-	const d = await goPost(GOA.code, {});
+	// `supports_org_scope` is what opencode itself sends: the approval then picks a workspace and
+	// the token carries `org_id`, which is what Go inference needs to route the request.
+	const d = await goPost(GOA.code, { supports_org_scope: "true" });
 	if (d.status !== 200 || !d.json.device_code) throw new Error("OpenCode did not give a sign-in code: " + (d.json.error_description || d.json.error || `HTTP ${d.status}`));
 	const dc = d.json;
 	const panel = $("go-device");
@@ -502,7 +542,7 @@ async function goSignIn() {
 			await new Promise((r) => setTimeout(r, interval * 1000));
 			if (cancelled) break;
 			const t = await goPost(GOA.token, { grant_type: GOA.grant, device_code: dc.device_code });
-			if (t.status === 200 && t.json.access_token) return goTokens(t.json);
+			if (t.status === 200 && t.json.access_token) return goWorkspace(goTokens(t.json, { orgID: t.json.org_id }));
 			const err = t.json.error;
 			if (err === "authorization_pending") continue;
 			if (err === "slow_down") { interval += 5; continue; }
@@ -516,13 +556,28 @@ async function goSignIn() {
 		bootEl.classList.remove("device");
 	}
 }
+// kelir talks to Go inference with the token alone, and Go now refuses a request it
+// cannot tie to a workspace (403 "Workspace selection is required"): the workspace
+// rides in `x-opencode-org-id`, which kelir takes from a provider's `extra_headers`.
+// It goes in the project layer (~/.kelir/config.toml, the session's cwd), which kelir
+// merges over the machine config — nothing a person or an agent wrote is replaced.
+const WORKSPACE_CONFIG = `${EMPTY}/.kelir/config.toml`;
+let writtenWorkspace = ""; // the org the guest's config already names ('' when it must be written)
+async function writeWorkspaceConfig(orgID) {
+	if (!/^org_[A-Za-z0-9]+$/.test(orgID || "")) throw new Error("OpenCode returned an unexpected workspace id");
+	if (writtenWorkspace === orgID && (await exists(WORKSPACE_CONFIG))) return;
+	const toml = `# Written by bayang: the OpenCode workspace this tab signed in to.\n[providers.opencode-go]\nextra_headers = { "x-opencode-org-id" = "${orgID}" }\n`;
+	const r = await sh(`mkdir -p ${EMPTY}/.kelir && cat > $GO_WORKSPACE_CONFIG <<'EOF'\n${toml}EOF`, { env: { GO_WORKSPACE_CONFIG: WORKSPACE_CONFIG } });
+	if (r.code !== 0) throw new Error("could not write the workspace config: " + r.out);
+	writtenWorkspace = orgID;
+}
 /** The key for this turn; refreshes a token that is close to its end. */
 async function goCurrentKey() {
 	if (!cfg.goAuth) throw new Error("Not signed in to OpenCode. Open Settings and save to sign in.");
 	if (cfg.goAuth.expires && cfg.goAuth.expires - Date.now() < 5 * 60 * 1000) {
 		const t = await goPost(GOA.token, { grant_type: "refresh_token", refresh_token: cfg.goAuth.refresh });
 		if (t.status === 200 && t.json.access_token) {
-			cfg.goAuth = goTokens(t.json, cfg.goAuth.refresh);
+			cfg.goAuth = await goWorkspace(goTokens(t.json, cfg.goAuth));
 			saveSettings({ goAuth: cfg.goAuth });
 		} else if (t.json.error === "invalid_grant") {
 			saveSettings({ goAuth: null });
@@ -531,6 +586,13 @@ async function goCurrentKey() {
 			throw new Error("Could not renew the OpenCode token: " + (t.json.error_description || t.json.error || `HTTP ${t.status}`));
 		}
 	}
+	// A credential saved before the workspace was recorded (or by a sign-in that named none).
+	if (!cfg.goAuth.orgID) {
+		cfg.goAuth = await goWorkspace(cfg.goAuth);
+		saveSettings({ goAuth: cfg.goAuth });
+	}
+	// Self-healing: a reset disk (or a sign-in from before this fix) has no config file.
+	await writeWorkspaceConfig(cfg.goAuth.orgID);
 	return cfg.goAuth.access;
 }
 
@@ -2555,11 +2617,17 @@ async function boot(settings) {
 		return;
 	}
 
+	if (settings.provider === "opencode-go" && settings.goAuth) {
+		// The workspace header lives in the guest's config, so it must be there before any
+		// turn — including one a saved chat resumes.
+		try { await goCurrentKey(); } catch (e) { bootLog("OpenCode sign-in: " + (e.message || e), true); }
+	}
 	if (settings.provider === "opencode-go" && !settings.goAuth) {
 		bootLog("Signing in to OpenCode");
 		try {
 			cfg.goAuth = await goSignIn();
 			saveSettings({ goAuth: cfg.goAuth });
+			await writeWorkspaceConfig(cfg.goAuth.orgID);
 		} catch (e) {
 			bootEl.classList.add("hidden");
 			setStatus("sign in failed", "err", "setup");
