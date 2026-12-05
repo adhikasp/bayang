@@ -582,6 +582,39 @@ body.busy .box { border-color: var(--accent-line); }
 .btn.danger:hover { background: color-mix(in srgb, var(--err) 18%, transparent); }
 .btn.danger.armed { color: #fff; background: var(--err); border-color: var(--err); }
 
+/* ---------- machines ---------- */
+.machine-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.machine-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); }
+.machine-row.active { border-color: var(--accent-line); background: var(--accent-soft); }
+.machine-main { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.machine-main b { font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.machine-main small { font: 12px var(--mono); color: var(--dim); overflow-wrap: anywhere; }
+.badge { font: 600 10.5px var(--font); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); border: 1px solid var(--accent-line); white-space: nowrap; }
+.badge.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.machine-row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.machine-row select, .machine-form-grid select, #machine-name { height: 38px; padding: 0 10px; background: var(--code-bg); border: 1px solid var(--line-strong); border-radius: var(--r-md); color: var(--text); font: 13px var(--mono); outline: none; }
+.machine-row select:focus, .machine-form-grid select:focus, #machine-name:focus { border-color: var(--accent-line); box-shadow: 0 0 0 4px var(--accent-soft); }
+.machine-edit { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; font-size: 12px; color: var(--dim); }
+.machine-edit label { display: flex; flex-direction: column; gap: 4px; }
+.machine-form-grid { display: flex; gap: 12px; margin: 10px 0; flex-wrap: wrap; }
+.machine-form-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+.machine-form-grid select { text-transform: none; letter-spacing: normal; }
+#machine-name { width: 100%; margin-top: 8px; font-family: var(--font); }
+#machine-new { margin-top: 10px; }
+#picker { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; overflow-y: auto; padding: calc(16px + var(--safe-t)) 16px calc(16px + var(--safe-b)); background: radial-gradient(900px 480px at 50% 28%, var(--bg-glow), transparent 70%), color-mix(in srgb, var(--bg) 99%, transparent); }
+#picker.hidden { display: none; }
+.picker-card { width: min(560px, 100%); display: flex; flex-direction: column; gap: 14px; text-align: center; margin: auto; }
+.picker-card .stage { width: 96px; height: 76px; }
+.picker-card .boot-mark { width: 54px; height: 72px; display: block; }
+.picker-card h2 { margin: 0; font-size: 22px; letter-spacing: -.02em; font-weight: 650; }
+.picker-card .set-lead { margin: 0; }
+.picker-card .machine-row { text-align: left; }
+.picker-msg { margin: 0; padding: 9px 12px; font-size: 13px; color: var(--err); background: var(--err-soft); border-radius: var(--r-sm); text-align: left; }
+#picker-close { align-self: center; }
+@media (max-width: 640px) {
+	.machine-row-btns .btn { height: 38px; padding: 0 12px; font-size: 13px; }
+}
+
 /* The status pill only appears when something needs attention; otherwise it is
    kept for assistive tech and tests but not shown. */
 #status:not(.err) { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; white-space: nowrap; }

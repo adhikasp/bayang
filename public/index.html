@@ -132,7 +132,7 @@
 			<nav class="set-nav" id="set-nav" role="tablist" aria-label="Settings categories">
 				<button type="button" role="tab" data-tab="model" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span>Model</span></button>
 				<button type="button" role="tab" data-tab="network" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Network</span></button>
-				<button type="button" role="tab" data-tab="storage" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>Storage</span></button>
+				<button type="button" role="tab" data-tab="machine" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>Machine</span></button>
 			</nav>
 		</div>
 		<div class="set-body">
@@ -222,14 +222,24 @@
 					</div>
 				</fieldset>
 			</div>
-			<div class="set-panel hidden" id="panel-storage" data-panel="storage" role="tabpanel">
-				<h3>Storage</h3><p class="set-lead">Files the guest keeps in this browser.</p>
+			<div class="set-panel hidden" id="panel-machine" data-panel="machine" role="tabpanel">
+				<h3>Machine</h3><p class="set-lead">Each machine is a separate computer in this tab: its own disk, memory, CPUs, model and network. Your keys and sign-ins are shared by all machines.</p>
 				<div class="field">
-					<span class="lbl">Guest disk</span>
-					<div class="dz">
-						<div><b>Reset disk</b><small>Wipe the guest's files and boot a clean machine. Your key and settings stay.</small></div>
-						<button type="button" id="reset" class="btn danger">Reset</button>
+					<span class="lbl">Your machines</span>
+					<div id="machine-list" class="machine-list"></div>
+					<p class="field-note"><small id="machine-note"></small></p>
+					<button type="button" id="machine-switch" class="btn">Switch machine…</button>
+				</div>
+				<div class="field">
+					<span class="lbl">New machine</span>
+					<label class="lbl" for="machine-name">Name</label>
+					<input id="machine-name" type="text" placeholder="Machine 2" maxlength="40" spellcheck="false" autocomplete="off" />
+					<div class="machine-form-grid">
+						<label>RAM<select id="machine-mem" aria-label="RAM"></select></label>
+						<label>CPUs<select id="machine-cpus" aria-label="CPUs"></select></label>
 					</div>
+					<small id="machine-form-note"></small>
+					<button type="button" id="machine-new" class="btn primary">New machine &amp; switch</button>
 				</div>
 			</div>
 		</div>
@@ -241,6 +251,18 @@
 </section>
 
 <div id="toast" role="status" aria-live="polite"></div>
+
+<section id="picker" class="hidden" aria-labelledby="picker-title">
+	<div class="picker-card">
+		<div class="stage" aria-hidden="true"><i class="lamp"></i><svg class="boot-mark"><use href="#logo"/></svg></div>
+		<h2 id="picker-title">Your machines</h2>
+		<p class="set-lead">Pick a machine to boot. A machine in use in another tab cannot be opened here.</p>
+		<p id="picker-msg" class="picker-msg hidden" role="status" aria-live="polite"></p>
+		<div id="picker-list" class="machine-list picker-list"></div>
+		<button type="button" id="picker-new" class="btn primary full">New machine</button>
+		<button type="button" id="picker-close" class="linkish hidden">Back to bayang</button>
+	</div>
+</section>
 
 <div id="boot">
 	<div class="card">

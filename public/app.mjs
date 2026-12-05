@@ -5,7 +5,7 @@
 // runs outside the page, and there is no server: this is all static files. The
 // OpenRouter key (or the choice of the on-device model) and the network choice
 // live in the browser (settings dialog).
-import { createKernel, NetStack } from "./vm/web.mjs";
+import { createKernel, NetStack, resetDataDisk } from "./vm/web.mjs";
 import { fetchBackend } from "./net-fetch.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -17,7 +17,6 @@ const promptEl = $("prompt");
 const sendEl = $("send");
 const stopEl = $("stop");
 const modelEl = $("model");
-const resetEl = $("reset");
 
 let kernel = null;
 let cfg = null; // { key, net, wisp, defaultModel, models }
@@ -54,6 +53,163 @@ let localLlm = null;
 const loadLocalLlm = () => (localLlm ||= import("./local-llm.mjs"));
 const sourceOf = () => settingsEl.querySelector('input[name="src"]:checked')?.value || "openrouter";
 
+// ---- machines ---------------------------------------------------------------
+// Named machines: separate disks, RAM/CPUs and provider/network per machine.
+// Credentials (key, goAuth) stay global in bayang.settings and are shared by
+// every machine — a machine record never carries them. Migration: with no
+// bayang.machines, one "default" machine reuses the existing disk generation
+// (bayang.disk + kwdata-g<N>) and the old bayang.convos index, seeded from the
+// legacy settings, so an existing visitor boots into exactly today's disk and
+// sees no picker. New machines get the disk kwdata-<machineId>.
+const MACHINES_KEY = "bayang.machines";
+const ACTIVE_MACHINE_KEY = "bayang.activeMachine";
+const MEM_MIN = 512, MEM_MAX = 3072, MEM_STEP = 256;
+const clampMem = (v) => { const n = Math.round((Number(v) || 2048) / MEM_STEP) * MEM_STEP; return Math.min(MEM_MAX, Math.max(MEM_MIN, n)); };
+const clampCpus = (v) => Math.min(4, Math.max(1, Math.round(Number(v) || 1)));
+
+function storedSettingsRaw() {
+	try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") || {}; } catch { return {}; }
+}
+function sanitizeMachine(m) {
+	const o = m || {};
+	return {
+		id: String(o.id || "default"),
+		name: String(o.name || "Machine").trim().slice(0, 40) || "Machine",
+		memMiB: clampMem(o.memMiB),
+		cpus: clampCpus(o.cpus),
+		provider: ["openrouter", "opencode-go", "local"].includes(o.provider) ? o.provider : "openrouter",
+		model: String(o.model || ""),
+		net: o.net === "custom" ? "custom" : "fetch",
+		wisp: String(o.wisp || ""),
+		createdAt: Number(o.createdAt) || Date.now(),
+		lastUsed: Number(o.lastUsed) || 0,
+	};
+}
+let machines = [];
+let activeMachineId = null;
+function persistMachines() {
+	localStorage.setItem(MACHINES_KEY, JSON.stringify(machines));
+	if (activeMachineId) localStorage.setItem(ACTIVE_MACHINE_KEY, activeMachineId);
+}
+const machineById = (id) => machines.find((m) => m.id === id) || null;
+const activeMachine = () => machineById(activeMachineId) || machines[0] || null;
+function updateMachine(id, patch) {
+	const m = machineById(id);
+	if (!m) return null;
+	const { id: _ignored, ...rest } = patch || {};
+	Object.assign(m, sanitizeMachine({ ...m, ...rest }));
+	persistMachines();
+	return m;
+}
+function migrateLegacyConvos() {
+	const legacy = localStorage.getItem("bayang.convos");
+	if (legacy === null) return;
+	if (localStorage.getItem("bayang.convos.default") === null) localStorage.setItem("bayang.convos.default", legacy);
+	localStorage.removeItem("bayang.convos");
+}
+function loadMachines() {
+	let list = null;
+	try { const p = JSON.parse(localStorage.getItem(MACHINES_KEY) || "null"); if (Array.isArray(p)) list = p; } catch {}
+	if (list && list.length) {
+		const seen = new Set();
+		machines = list.map((m) => sanitizeMachine(m)).filter((m) => { if (seen.has(m.id)) return false; seen.add(m.id); return true; });
+		if (!machines.length) list = null;
+	}
+	if (!list || !machines.length) {
+		// First run of the multi-machine page: adopt the single legacy machine.
+		const s = storedSettingsRaw();
+		const provider = s.provider === "local" ? "local" : s.provider === "opencode-go" && s.net === "custom" ? "opencode-go" : "openrouter";
+		machines = [sanitizeMachine({
+			id: "default", name: "Default", memMiB: 2048, cpus: 1, provider,
+			model: s.model || "", net: provider !== "local" && s.net === "custom" ? "custom" : "fetch",
+			wisp: s.wisp || "", createdAt: Date.now(), lastUsed: Date.now(),
+		})];
+		activeMachineId = "default";
+		// Only credentials stay in bayang.settings from now on.
+		const creds = {};
+		if (s.key) creds.key = s.key;
+		if (s.goAuth) creds.goAuth = s.goAuth;
+		localStorage.setItem(SETTINGS_KEY, JSON.stringify(creds));
+	}
+	migrateLegacyConvos();
+	if (!machines.some((m) => m.id === activeMachineId)) {
+		const stored = localStorage.getItem(ACTIVE_MACHINE_KEY);
+		activeMachineId = machines.some((m) => m.id === stored) ? stored : (machines.find((m) => m.id === "default") || machines[0]).id;
+	}
+	persistMachines();
+}
+loadMachines();
+function newMachineId() {
+	return "m-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+// The default machine keeps the pre-machines disk name (kwdata-g<gen>, bumped
+// by Reset disk); every other machine's disk is kwdata-<machineId>.
+function diskNameFor(m) {
+	return m.id === "default" ? `kwdata-g${diskGen()}` : `kwdata-${m.id}`;
+}
+function effectiveMemMiB(m) {
+	return m.provider === "local" ? Math.min(m.memMiB, GUEST_MIB_LOCAL) : m.memMiB;
+}
+// Extra CPUs need a worker (Custom Wisp) and cross-origin isolation; in
+// Direct/fetch mode the kernel runs on this thread, so clamp to 1.
+function effectiveCpus(m) {
+	return m.net === "custom" && m.provider !== "local" ? m.cpus : 1;
+}
+const providerLabel = (p) => (p === "local" ? "On-device" : p === "opencode-go" ? "OpenCode Go" : "OpenRouter");
+const netLabel = (m) => (m.provider === "local" ? "on-device" : m.net === "custom" ? "Custom Wisp" : "Direct");
+function clampNotes(m) {
+	if (!m) return "";
+	const notes = [];
+	if (m.provider === "local") notes.push(`The on-device provider caps guest RAM at ${GUEST_MIB_LOCAL} MiB (set ${m.memMiB} MiB).`);
+	if (m.cpus > 1 && effectiveCpus(m) === 1) notes.push(`CPUs are clamped to 1 in Direct mode: extra CPUs need Custom Wisp (worker mode + cross-origin isolation).`);
+	return notes.join(" ");
+}
+// One tab per machine: a Web Lock held for this tab's lifetime is the
+// authority; a heartbeat in localStorage (every ~15 s, cleared on unload)
+// only tells other tabs and the picker "in use" — stale after 60 s.
+const lockKeyFor = (id) => `bayang.lock.${id}`;
+let heldLockFor = null;
+let lockRelease = null;
+let heartbeatTimer = null;
+const machineInUse = (id) => { const t = Number(localStorage.getItem(lockKeyFor(id)) || 0); return !!t && Date.now() - t < 60000; };
+function beat(id) { try { localStorage.setItem(lockKeyFor(id), String(Date.now())); } catch {} }
+function startHeartbeat(id) {
+	stopHeartbeat(false);
+	heldLockFor = id;
+	beat(id);
+	heartbeatTimer = setInterval(() => beat(id), 15000);
+}
+function stopHeartbeat(clear = true) {
+	if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+	if (clear && heldLockFor) { try { localStorage.removeItem(lockKeyFor(heldLockFor)); } catch {} heldLockFor = null; }
+}
+window.addEventListener("pagehide", () => { if (heldLockFor) { try { localStorage.removeItem(lockKeyFor(heldLockFor)); } catch {} } });
+function acquireMachineLock(id) {
+	if (heldLockFor === id) return Promise.resolve(true);
+	if (!navigator.locks) return Promise.resolve(true); // heartbeat is the fallback signal
+	return new Promise((resolve) => {
+		let settled = false;
+		const held = new Promise((res) => { lockRelease = res; });
+		const done = (ok) => { if (!settled) { settled = true; if (ok) heldLockFor = id; resolve(ok); } };
+		navigator.locks.request(`bayang-machine-${id}`, { mode: "exclusive", ifAvailable: true }, async (lock) => {
+			if (!lock) return done(false);
+			done(true);
+			await held; // released when this tab closes or reloads
+		}).catch(() => done(!machineInUse(id)));
+	});
+}
+async function removeMachineDisks(m) {
+	// Forget the disk in both backends; only the backend matching the
+	// machine's network mode is allowed to fail the operation.
+	const primary = m.net === "custom" && m.provider !== "local" ? "opfs" : "idb";
+	let ok = true;
+	for (const backend of ["idb", "opfs"]) {
+		try { await resetDataDisk({ name: diskNameFor(m), backend }); }
+		catch { if (backend === primary) ok = false; }
+	}
+	return ok;
+}
+
 // A Wisp server on this machine: loopback only (the browser refuses to reach
 // any other private address from a public page anyway). Plain ws:// is fine
 // here because Chrome exempts an allowed local-network request from the
@@ -71,18 +227,20 @@ const isLocalWisp = (url) => { const h = wispHost(url); return !!h && LOOPBACK.t
 const LOCAL_WISP = "ws://127.0.0.1:5001";
 const WISP_CMD = "npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE";
 
+// Effective settings for the active machine: credentials are global
+// (bayang.settings), provider/model/network come from its machine record.
 function loadSettings() {
-	let s = {};
-	try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"); } catch {}
+	const s = storedSettingsRaw();
+	const m = activeMachine() || { provider: "openrouter", net: "fetch", wisp: "", model: "" };
 	// OpenCode Go has no CORS on its chat path, so it only exists behind a Wisp proxy.
-	const provider = s.provider === "local" ? "local" : s.provider === "opencode-go" && s.net === "custom" ? "opencode-go" : "openrouter";
+	const provider = m.provider === "local" ? "local" : m.provider === "opencode-go" && m.net === "custom" ? "opencode-go" : "openrouter";
 	return {
 		key: s.key || "",
 		goAuth: s.goAuth && s.goAuth.access ? s.goAuth : null, // { access, refresh, expires } from the sign-in
 		provider,
-		net: provider !== "local" && s.net === "custom" ? "custom" : "fetch",
-		wisp: s.wisp || "",
-		model: s.model || "",
+		net: provider !== "local" && m.net === "custom" ? "custom" : "fetch",
+		wisp: m.wisp || "",
+		model: m.model || "",
 	};
 }
 // ---- OpenRouter connect (OAuth PKCE) -------------------------------------
@@ -376,8 +534,23 @@ async function goCurrentKey() {
 	return cfg.goAuth.access;
 }
 
-function saveSettings(patch) {
-	localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...loadSettings(), ...patch }));
+// Split by owner: credentials stay global in bayang.settings and are never
+// copied into a machine record; provider/model/network (and machine size)
+// go to the active machine's record.
+function saveSettings(patch = {}) {
+	const has = (k) => Object.prototype.hasOwnProperty.call(patch, k);
+	if (has("key") || has("goAuth")) {
+		const cur = storedSettingsRaw();
+		const next = {};
+		const key = has("key") ? patch.key : cur.key;
+		if (key) next.key = key;
+		const goAuth = has("goAuth") ? patch.goAuth : cur.goAuth;
+		if (goAuth) next.goAuth = goAuth;
+		localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+	}
+	const machinePatch = {};
+	for (const k of ["provider", "model", "net", "wisp", "memMiB", "cpus", "name"]) if (has(k)) machinePatch[k] = patch[k];
+	if (Object.keys(machinePatch).length && activeMachine()) updateMachine(activeMachineId, machinePatch);
 }
 document.body.dataset.net = loadSettings().net;
 function wispUrlFor(s) {
@@ -489,12 +662,12 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	paintKey(false);
 	$("set-wisp").disabled = s.net !== "custom";
 	paintWispHelp();
+	paintMachines();
 	// A required first run and the local-network grant are both a dead end only
 	// through the button: no Cancel, no disk reset, no Escape (see below).
 	$("set-cancel").classList.toggle("hidden", required || localNetwork);
 	$("set-nav").classList.toggle("hidden", required || localNetwork);
 	showTab(localNetwork ? "network" : "model");
-	resetEl.closest(".field").classList.toggle("hidden", required || localNetwork);
 	$("dlg-title").textContent = localNetwork ? "One more click" : required ? "Welcome to kelir" : "Settings";
 	$("dlg-sub").textContent = localNetwork ? "Allow this page to reach the Wisp on your machine" : required ? "Choose how your agent thinks" : "Stored in this browser only";
 	$("set-save").textContent = localNetwork ? "Allow &amp; start" : required ? "Start" : "Save & restart";
@@ -571,6 +744,233 @@ $("settings-form").addEventListener("submit", (e) => {
 	}
 	location.reload();
 });
+
+// ---- machines UI: picker, Settings → Machine --------------------------------
+// Switching is a full page reload: the kernel (worker or not), the persisted
+// convos index and the form state are all module-level, so a reload is the
+// simple correct path — sync + stop the old kernel here, and let the boot
+// after the reload acquire the next machine's lock and open its disk. A
+// one-shot sessionStorage flag tells that boot to skip the picker once.
+const pickerEl = $("picker");
+const pickerListEl = $("picker-list");
+const pickerMsgEl = $("picker-msg");
+function machineMeta(m) {
+	const mem = effectiveMemMiB(m), cpus = effectiveCpus(m);
+	const memTxt = mem === m.memMiB ? `${mem} MiB RAM` : `${mem} MiB RAM (set ${m.memMiB})`;
+	const cpuTxt = cpus === m.cpus ? `${cpus} CPU${cpus === 1 ? "" : "s"}` : `${cpus} CPU (set ${m.cpus})`;
+	return `${memTxt} · ${cpuTxt} · ${providerLabel(m.provider)} · ${netLabel(m)}`;
+}
+function machineOptions(selected, kind) {
+	const vals = kind === "mem" ? Array.from({ length: (MEM_MAX - MEM_MIN) / MEM_STEP + 1 }, (_, i) => MEM_MIN + i * MEM_STEP) : [1, 2, 3, 4];
+	return vals.map((v) => `<option value="${v}"${v === selected ? " selected" : ""}>${kind === "mem" ? v + " MiB" : v}</option>`).join("");
+}
+function machineRow(m, { picker = false } = {}) {
+	const row = document.createElement("div");
+	row.className = "machine-row" + (m.id === activeMachineId ? " active" : "");
+	const main = document.createElement("div");
+	main.className = "machine-main";
+	const title = document.createElement("b");
+	title.textContent = m.name;
+	const badges = document.createElement("span");
+	if (m.id === activeMachineId) { const b = document.createElement("span"); b.className = "badge"; b.textContent = booted ? "current" : "last used"; badges.appendChild(b); }
+	if (machineInUse(m.id) && m.id !== heldLockFor) { const b = document.createElement("span"); b.className = "badge warn"; b.textContent = "in use in another tab"; badges.appendChild(b); }
+	title.appendChild(badges);
+	const meta = document.createElement("small");
+	meta.textContent = machineMeta(m);
+	main.append(title, meta);
+	row.appendChild(main);
+	if (!picker && m.id === activeMachineId) {
+		const edit = document.createElement("div");
+		edit.className = "machine-edit";
+		edit.innerHTML = `<label>RAM<select class="machine-mem-sel" data-id="${m.id}" aria-label="RAM">${machineOptions(m.memMiB, "mem")}</select></label><label>CPUs<select class="machine-cpu-sel" data-id="${m.id}" aria-label="CPUs">${machineOptions(m.cpus, "cpus")}</select></label>`;
+		row.appendChild(edit);
+	}
+	const btns = document.createElement("div");
+	btns.className = "machine-row-btns";
+	const mk = (action, text, cls = "", disabled = false) => {
+		const b = document.createElement("button");
+		b.type = "button"; b.className = "btn small " + cls; b.dataset.action = action; b.dataset.id = m.id; b.textContent = text; b.disabled = disabled;
+		return b;
+	};
+	if (picker) {
+		btns.appendChild(mk("open", booted ? "Switch" : "Open"));
+	} else if (m.id !== activeMachineId) {
+		btns.appendChild(mk("switch", "Switch"));
+	} else {
+		const cur = mk("current", "Current", "", true);
+		btns.appendChild(cur);
+	}
+	if (!picker) btns.appendChild(mk("reset", "Reset disk", "danger"));
+	const del = mk("delete", "Delete", "danger", machines.length <= 1);
+	if (machines.length <= 1) del.title = "Keep at least one machine";
+	if (m.id === activeMachineId && booted) del.title = "Switch to another machine first, then delete this one";
+	btns.appendChild(del);
+	row.appendChild(btns);
+	return row;
+}
+function paintMachines() {
+	const list = $("machine-list");
+	if (!list) return;
+	list.replaceChildren(...machines.map((m) => machineRow(m)));
+	const act = activeMachine();
+	$("machine-note").textContent = clampNotes(act) || "RAM and CPU changes apply on the next restart. In Direct mode the guest always gets 1 CPU; extra CPUs need Custom Wisp.";
+	// A new machine copies the current machine's provider/model/network.
+	const base = act || {};
+	$("machine-form-note").textContent = base.provider
+		? `Copies this machine's ${providerLabel(base.provider)} / ${netLabel(base)} setup.${clampNotes(base) ? " " + clampNotes(base) : ""}`
+		: "";
+}
+function paintPicker(msg = "") {
+	pickerListEl.replaceChildren(...machines.map((m) => machineRow(m, { picker: true })));
+	pickerMsgEl.textContent = msg;
+	pickerMsgEl.classList.toggle("hidden", !msg);
+}
+function showPicker(msg = "") {
+	bootEl.classList.add("hidden");
+	bootEl.classList.remove("done");
+	pickerEl.classList.remove("hidden");
+	$("picker-close").classList.toggle("hidden", !booted);
+	setStatus("choose a machine", "", "machine");
+	paintPicker(msg);
+	bootEl.scrollTop = 0;
+}
+function hidePicker() {
+	pickerEl.classList.add("hidden");
+	if (!booted) bootEl.classList.remove("hidden");
+}
+function shouldShowPicker() {
+	return machines.length > 1 || machines.some((m) => machineInUse(m.id));
+}
+async function switchMachine(id) {
+	const m = machineById(id);
+	if (!m) return;
+	if (busy) { toast("Wait for the current turn to finish"); return; }
+	if (id === activeMachineId && booted) { hidePicker(); closeSettings(); return; }
+	try { await kernel?.sync?.({ timeout: 15000 }); } catch {}
+	try { await kernel?.stop?.(); } catch {}
+	stopHeartbeat(true);
+	activeMachineId = id;
+	try { sessionStorage.setItem("bayang.bootMachine", id); } catch {}
+	updateMachine(id, { lastUsed: Date.now() });
+	persistMachines();
+	location.reload();
+}
+function createMachine(opts = {}) {
+	const base = activeMachine() || {};
+	let name = String(opts.name || "").trim().slice(0, 40);
+	if (!name) {
+		let n = machines.length + 1;
+		name = `Machine ${n}`;
+		while (machines.some((m) => m.name === name)) { n++; name = `Machine ${n}`; }
+	}
+	const m = sanitizeMachine({
+		id: newMachineId(), name,
+		memMiB: opts.memMiB ?? base.memMiB, cpus: opts.cpus ?? base.cpus,
+		provider: base.provider || "openrouter", model: base.model || "",
+		net: base.net || "fetch", wisp: base.wisp || "",
+		createdAt: Date.now(), lastUsed: 0,
+	});
+	machines.push(m);
+	persistMachines();
+	return m;
+}
+async function deleteMachine(id) {
+	const m = machineById(id);
+	if (!m) return false;
+	if (machines.length <= 1) { toast("Keep at least one machine"); return false; }
+	if (id === activeMachineId && booted) { toast("Switch to another machine first, then delete this one"); return false; }
+	if (machineInUse(id) && id !== heldLockFor) { toast(`“${m.name}” is in use in another tab`); return false; }
+	if (!(await removeMachineDisks(m))) { toast(`Could not delete the disk for “${m.name}” — it may be open in another tab`); return false; }
+	localStorage.removeItem(`bayang.convos.${id}`);
+	if (id === "default") localStorage.removeItem("bayang.convos");
+	localStorage.removeItem(lockKeyFor(id));
+	machines = machines.filter((x) => x.id !== id);
+	if (activeMachineId === id) activeMachineId = (machines.find((x) => x.id === "default") || machines[0]).id;
+	persistMachines();
+	return true;
+}
+async function resetMachineDisk(m) {
+	if (!m) return;
+	if (m.id !== activeMachineId && machineInUse(m.id)) { toast(`“${m.name}” is in use in another tab`); return; }
+	localStorage.removeItem(`bayang.convos.${m.id}`);
+	if (m.id === "default") localStorage.removeItem("bayang.convos");
+	if (m.id !== activeMachineId) {
+		if (!(await removeMachineDisks(m))) { toast(`Could not reset the disk for “${m.name}”`); return; }
+		toast(`Disk reset for ${m.name}`);
+		paintMachines();
+		return;
+	}
+	// The running machine: a new disk name (default) or a forgotten disk
+	// (others) is a new disk; stop the kernel first, then reload into it.
+	if (m.id === "default") localStorage.setItem(GEN_KEY, String(diskGen() + 1));
+	try { await kernel?.sync?.({ timeout: 15000 }); } catch {}
+	try { await kernel?.stop?.(); } catch {}
+	if (m.id !== "default") await removeMachineDisks(m);
+	location.reload();
+}
+function armDelete(btn, label) {
+	if (btn.dataset.armed) return true;
+	btn.dataset.armed = "1";
+	btn.textContent = "Click again to delete";
+	btn.classList.add("armed");
+	setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = label; btn.classList.remove("armed"); } }, 4000);
+	return false;
+}
+async function machineAction(action, id, btn) {
+	const m = machineById(id);
+	if (!m) return;
+	if (action === "open" || action === "switch") { await switchMachine(id); return; }
+	if (action === "reset") {
+		if (btn && !btn.dataset.armed) {
+			btn.dataset.armed = "1";
+			const old = btn.textContent;
+			btn.textContent = "Click again";
+			btn.classList.add("armed");
+			setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = old; btn.classList.remove("armed"); } }, 4000);
+			return;
+		}
+		await resetMachineDisk(m);
+		return;
+	}
+	if (action === "delete") {
+		if (btn && !armDelete(btn, "Delete")) return;
+		if (await deleteMachine(id)) {
+			toast(`Deleted ${m.name}`);
+			if (!pickerEl.classList.contains("hidden")) paintPicker(`Deleted “${m.name}”.`);
+			else paintMachines();
+		}
+	}
+}
+$("machine-list").addEventListener("click", (e) => {
+	const b = e.target.closest("button[data-action]");
+	if (b) machineAction(b.dataset.action, b.dataset.id, b);
+});
+$("machine-list").addEventListener("change", (e) => {
+	const sel = e.target.closest("select[data-id]");
+	if (!sel) return;
+	if (sel.classList.contains("machine-mem-sel")) updateMachine(sel.dataset.id, { memMiB: Number(sel.value) });
+	else updateMachine(sel.dataset.id, { cpus: Number(sel.value) });
+	toast("Applies on the next restart");
+	paintMachines();
+});
+pickerListEl.addEventListener("click", (e) => {
+	const b = e.target.closest("button[data-action]");
+	if (b) machineAction(b.dataset.action, b.dataset.id, b);
+});
+$("machine-switch").addEventListener("click", () => showPicker());
+$("picker-close").addEventListener("click", () => { hidePicker(); paintPicker(); });
+$("picker-new").addEventListener("click", () => {
+	if (busy) { toast("Wait for the current turn to finish"); return; }
+	switchMachine(createMachine().id);
+});
+$("machine-new").addEventListener("click", () => {
+	if (busy) { toast("Wait for the current turn to finish"); return; }
+	const m = createMachine({ name: $("machine-name").value, memMiB: Number($("machine-mem").value), cpus: Number($("machine-cpus").value) });
+	$("machine-name").value = "";
+	switchMachine(m.id);
+});
+$("machine-mem").innerHTML = machineOptions(2048, "mem");
+$("machine-cpus").innerHTML = machineOptions(1, "cpus");
 
 const icon = (name, cls = "") => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
@@ -994,6 +1394,7 @@ async function setupGuest() {
 		const chip = (b, t) => `<span><b>${esc(b)}</b> ${esc(t)}</span>`;
 		const gb = Number(mem) >= 1000 ? `${(Number(mem) / 1024).toFixed(1).replace(/\.0$/, "")} GB` : `${mem} MB`;
 		$("specs").innerHTML = [
+			chip(activeMachine()?.name || "", "machine"),
 			chip("kelir", kelirVer.replace(/^kelir\s*/, "")), chip(kern.split(" ")[0], kern.split(" ")[1] || ""),
 			chip(arch, "wasm"), chip(gb, "RAM"), chip(cpus, Number(cpus) === 1 ? "CPU" : "CPUs"),
 		].join("");
@@ -1229,28 +1630,7 @@ modelEl.addEventListener("change", () => {
 	addNote(`model → ${modelEl.value}`);
 });
 
-let resetArmed = null;
-resetEl.addEventListener("click", async () => {
-	// Two clicks instead of a browser confirm(): the first arms the button.
-	if (!resetArmed) {
-		resetEl.textContent = "Click again to wipe";
-		resetEl.classList.add("armed");
-		resetArmed = setTimeout(() => {
-			resetEl.textContent = "Reset";
-			resetEl.classList.remove("armed");
-			resetArmed = null;
-		}, 4000);
-		return;
-	}
-	clearTimeout(resetArmed);
-	// A new disk name is a new disk: the old one is left for the browser to collect.
-	localStorage.setItem(GEN_KEY, String(diskGen() + 1));
-	localStorage.removeItem(CONVOS_KEY);
-	try {
-		await kernel?.stop?.();
-	} catch {}
-	location.reload();
-});
+// Reset disk lives in Settings → Machine (per machine): see resetMachineDisk.
 
 
 // ---- conversations ---------------------------------------------------------
@@ -1259,19 +1639,21 @@ resetEl.addEventListener("click", async () => {
 // (id, title, last used) is only an index kept in this browser. Switching
 // clears the transcript and replays the session's events.jsonl through the
 // same renderer a live turn uses.
-const CONVOS_KEY = "bayang.convos";
+// The conversation index is per machine: bayang.convos.<machineId> (the old
+// bayang.convos key migrated into "default" in loadMachines).
+const convosKeyFor = (id) => `bayang.convos.${id || "default"}`;
 const STATE_DIR = "$HOME/.local/state/kelir";
 const SESSION_OF = `sed -n 's/.*"session":"\\([^"]*\\)".*/\\1/p'`;
 function loadConvos() {
 	try {
-		const c = JSON.parse(localStorage.getItem(CONVOS_KEY) || "null");
+		const c = JSON.parse(localStorage.getItem(convosKeyFor(activeMachineId)) || "null");
 		if (c && Array.isArray(c.list) && c.list.some((x) => x.id === c.active)) return c;
 	} catch {}
 	// First run, or an upgrade from the single "browser" session.
 	return { active: "browser", list: [{ id: "browser", title: "", used: true, updated: Date.now() }] };
 }
 let convos = loadConvos();
-const saveConvos = () => localStorage.setItem(CONVOS_KEY, JSON.stringify(convos));
+const saveConvos = () => localStorage.setItem(convosKeyFor(activeMachineId), JSON.stringify(convos));
 const convoById = (id) => convos.list.find((x) => x.id === id);
 const convoTitle = (c) => c.title || "New chat";
 function newConvoId() {
@@ -1529,11 +1911,28 @@ async function imageSource() {
 
 // ---- boot ----------------------------------------------------------------
 async function main() {
+	// A deliberate switch sets a one-shot boot flag: skip the picker this once
+	// (the picker would otherwise win again merely because machines.length > 1).
+	let bootRequested = false;
+	try {
+		const req = sessionStorage.getItem("bayang.bootMachine");
+		if (req) {
+			sessionStorage.removeItem("bayang.bootMachine");
+			if (machineById(req)) {
+				bootRequested = true;
+				if (req !== activeMachineId) { activeMachineId = req; persistMachines(); convos = loadConvos(); }
+			}
+		}
+	} catch {}
 	const settings = loadSettings();
 	if (settings.provider === "openrouter" && !settings.key) {
 		bootEl.classList.add("hidden");
 		setStatus("choose a model", "err", "setup");
 		openSettings({ required: true });
+		return;
+	}
+	if (!bootRequested && shouldShowPicker()) {
+		showPicker();
 		return;
 	}
 	boot(settings);
@@ -1569,6 +1968,16 @@ async function boot(settings) {
 	let localMod = null;
 	const go = settings.provider === "opencode-go";
 	cfg = { ...settings, defaultModel: settings.model || (go ? GO_DEFAULT_MODEL : DEFAULT_MODEL), models: [] };
+	const machine = activeMachine();
+	if (machine) {
+		if (!(await acquireMachineLock(machine.id))) {
+			showPicker(`“${machine.name}” is in use in another tab. Open another machine or create a new one.`);
+			return;
+		}
+		startHeartbeat(machine.id);
+		updateMachine(machine.id, { lastUsed: Date.now() });
+		cfg.machine = machine;
+	}
 	const wispUrl = wispUrlFor(settings);
 
 	if (local) {
@@ -1623,6 +2032,7 @@ async function boot(settings) {
 	modelEl.value = cfg.defaultModel;
 
 	bootLog(`Starting the kernel · network: ${local ? "on-device model only" : settings.net === "fetch" ? "direct (fetch)" : wispUrl}`);
+	if (machine) bootLog(`Machine ${machine.name} · ${effectiveMemMiB(machine)} MiB RAM · ${effectiveCpus(machine)} CPU${effectiveCpus(machine) === 1 ? "" : "s"} · ${providerLabel(settings.provider)} · disk ${diskNameFor(machine)}`);
 	const t0 = performance.now();
 	let distro;
 	try {
@@ -1634,7 +2044,8 @@ async function boot(settings) {
 	}
 	const common = {
 		distro,
-		memoryMiB: local ? GUEST_MIB_LOCAL : 2048,
+		memoryMiB: machine ? effectiveMemMiB(machine) : (local ? GUEST_MIB_LOCAL : 2048),
+		cpus: machine ? effectiveCpus(machine) : 1,
 		log: (m) => {
 			const s = String(m);
 			if (/error|fail/i.test(s)) bootLog(s, true);
@@ -1650,14 +2061,14 @@ async function boot(settings) {
 			kernel = await createKernel({
 				...common,
 				net: new NetStack({ backend }),
-				disks: [{ kind: "data", template: "bundled", backend: "idb", name: `kwdata-g${diskGen()}` }],
+				disks: [{ kind: "data", template: "bundled", backend: "idb", name: diskNameFor(machine) }],
 			});
 		} else {
 			kernel = await createKernel({
 				...common,
 				worker: true,
 				net: { kind: "net", backend: { kind: "wisp", servers: wispUrl } },
-				disks: [{ kind: "data", template: "bundled", backend: "opfs", name: `kwdata-g${diskGen()}` }],
+				disks: [{ kind: "data", template: "bundled", backend: "opfs", name: diskNameFor(machine) }],
 			});
 		}
 	} catch (e) {
@@ -1698,7 +2109,7 @@ async function boot(settings) {
 	setStatus("ready", "ok");
 	// Don't pop the on-screen keyboard on touch devices; the user taps the box.
 	if (window.matchMedia("(hover: hover)").matches) promptEl.focus();
-	window.__kelir = { kernel, runTurn, cfg, get busy() { return busy; }, get convos() { return convos; }, newConvo, switchConvo, deleteConvo };
+	window.__kelir = { kernel, runTurn, cfg, get busy() { return busy; }, get convos() { return convos; }, newConvo, switchConvo, deleteConvo, machines: () => machines.map((m) => ({ ...m })), activeMachine: () => ({ ...activeMachine() }), switchMachine, createMachine, deleteMachine, resetMachineDisk, machineInUse };
 	await replayConvo(convos.active);
 	paintConvos();
 	await ensureGuestNetwork(settings);
