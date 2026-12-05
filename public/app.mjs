@@ -44,28 +44,53 @@ const DEFAULT_MODEL = "stealth/tinsel-alpha";
 // Guest-visible plain-HTTP host -> the https origin the page's fetch() replays it against.
 const FETCH_HOSTS = { "openrouter.ai": "https://openrouter.ai" };
 const FETCH_BASE_URL = "http://openrouter.ai/api/v1";
+// The third network mode: a Wisp server the person runs on the machine they are
+// sitting at. Loopback only (Chrome refuses any other private address from a
+// public page anyway). Plain ws:// is fine from an https page, because an
+// allowed local-network request is exempt from the mixed-content check.
+const LOCAL_WISP = "ws://127.0.0.1:5001";
+const WISP_CMD = "npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE";
+const LOOPBACK = /^(127(?:\.\d{1,3}){3}|localhost|\[::1\]|0\.0\.0\.0)$/i;
+function wispHost(url) {
+	try {
+		const u = new URL(String(url).trim());
+		return u.hostname.replace(/^\[|\]$/g, "");
+	} catch {
+		return "";
+	}
+}
+const isLocalWisp = (url) => LOOPBACK.test(wispHost(url));
 
 function loadSettings() {
 	let s = {};
 	try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"); } catch {}
-	return { key: s.key || "", net: s.net === "custom" ? "custom" : "fetch", wisp: s.wisp || "", model: s.model || "" };
+	return { key: s.key || "", net: s.net === "local" || s.net === "custom" ? s.net : "fetch", wisp: s.wisp || "", model: s.model || "" };
 }
 function saveSettings(patch) {
 	localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...loadSettings(), ...patch }));
 }
 document.body.dataset.net = loadSettings().net;
 function wispUrlFor(s) {
+	if (s.net === "local") return LOCAL_WISP;
 	if (s.net === "custom") return s.wisp.trim();
 	return "";
 }
 
 const settingsEl = $("settings");
+const netOf = () => settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
+// The local mode shows its one-line command; the custom mode shows its URL box.
+function paintNet() {
+	const net = netOf();
+	$("set-wisp").disabled = net !== "custom";
+	$("wisp-custom").classList.toggle("hidden", net !== "custom");
+	$("wisp-help").classList.toggle("hidden", net !== "local");
+}
 function openSettings({ required = false } = {}) {
 	const s = loadSettings();
 	$("set-key").value = s.key;
 	for (const r of settingsEl.querySelectorAll('input[name="net"]')) r.checked = r.value === s.net;
 	$("set-wisp").value = s.wisp;
-	$("set-wisp").disabled = s.net !== "custom";
+	paintNet();
 	$("set-cancel").classList.toggle("hidden", required);
 	resetEl.closest(".field").classList.toggle("hidden", required);
 	$("dlg-title").textContent = required ? "Welcome to kelir" : "Settings";
@@ -77,7 +102,7 @@ function openSettings({ required = false } = {}) {
 	setTimeout(() => $("set-key").focus(), 30);
 }
 for (const r of settingsEl.querySelectorAll('input[name="net"]')) {
-	r.addEventListener("change", () => { $("set-wisp").disabled = r.value !== "custom" || !r.checked; });
+	r.addEventListener("change", paintNet);
 }
 $("settings-btn").addEventListener("click", () => openSettings());
 $("set-cancel").addEventListener("click", () => settingsEl.close());
@@ -85,11 +110,11 @@ settingsEl.addEventListener("cancel", (e) => { if (settingsEl.dataset.required) 
 $("settings-form").addEventListener("submit", (e) => {
 	e.preventDefault();
 	const key = $("set-key").value.trim();
-	const net = settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
+	const net = netOf();
 	const wisp = $("set-wisp").value.trim();
 	const problem = !key ? "An OpenRouter API key is required."
 		: net === "custom" && !/^wss?:\/\//i.test(wisp) ? "The Wisp URL must start with wss:// (or ws://)."
-		: (net === "custom" && location.protocol === "https:" && /^ws:\/\//i.test(wisp)) ? "An https page cannot use a ws:// server; use wss://."
+		: (net === "custom" && location.protocol === "https:" && /^ws:\/\//i.test(wisp) && !isLocalWisp(wisp)) ? "An https page can use a plain ws:// server only on this machine; anywhere else needs wss://."
 		: "";
 	if (problem) {
 		document.querySelector("#settings .err")?.remove();
@@ -99,7 +124,11 @@ $("settings-form").addEventListener("submit", (e) => {
 		$("settings-form").querySelector(".actions").before(p);
 		return;
 	}
-	saveSettings({ key, net, wisp });
+	saveSettings({ key, net, wisp: net === "custom" ? wisp : loadSettings().wisp });
+	// The local mode needs a request raised from a click to raise the browser's
+	// permission prompt at all: make it now, while this handler still owns the
+	// gesture, then reload (the answer belongs to the origin and survives it).
+	if (net === "local") askLocalNetwork();
 	location.reload();
 });
 
@@ -474,17 +503,102 @@ function syncTyping() {
 	scrollDown();
 }
 
-// copy buttons, one delegated listener
+// copy buttons, one delegated listener (the chat's code blocks and the
+// local-Wisp command card in Settings share it)
+function copy(text, btn) {
+	const label = btn?.querySelector("span");
+	navigator.clipboard?.writeText(text).then(
+		() => { if (label) { label.textContent = "Copied"; setTimeout(() => (label.textContent = "Copy"), 1400); } toast("Copied to clipboard"); },
+		() => { if (label) { label.textContent = "Failed"; setTimeout(() => (label.textContent = "Copy"), 1400); } toast("Could not copy: select the line"); },
+	);
+}
 document.addEventListener("click", (e) => {
-	const b = e.target.closest?.(".code-head .copy");
+	const b = e.target.closest?.(".copy[data-code]");
 	if (!b) return;
 	e.preventDefault();
-	const code = b.getAttribute("data-code") || "";
-	const label = b.querySelector("span");
-	navigator.clipboard?.writeText(code).then(
-		() => { label.textContent = "Copied"; toast("Copied to clipboard"); setTimeout(() => (label.textContent = "Copy"), 1400); },
-		() => { label.textContent = "Failed"; setTimeout(() => (label.textContent = "Copy"), 1400); },
-	);
+	copy(b.getAttribute("data-code") || "", b);
+});
+
+// ---- local Wisp: Chrome's Local Network Access --------------------------
+// A page on the public internet may not reach 127.0.0.1 until the person
+// allows it (Chrome's "access other apps and services on this device"). The
+// prompt is only answerable for a request raised from a user gesture, which a
+// Wisp client that connects on its own from a timer never has. So: raise a
+// socket inside each click that could plausibly be the yes (saving the mode, and
+// the banner's Allow & retry), and check afterwards rather than before. Where
+// the page is already trusted (served from the machine itself, the LAN or the
+// tailnet), the socket just opens and there is no prompt at all.
+const LOCAL_NETWORK_PERMISSION = "local-network-access";
+// The URL a click must raise: this mode's own Wisp (the custom one may also be
+// loopback, and that is gated exactly the same way).
+function localWispUrl() {
+	const s = loadSettings();
+	return wispUrlFor(s) || LOCAL_WISP;
+}
+function askLocalNetwork(url = localWispUrl()) {
+	try {
+		const ws = new WebSocket(url);
+		ws.binaryType = "arraybuffer";
+		ws.onerror = () => {};
+		setTimeout(() => { try { ws.close(); } catch {} }, 4000);
+	} catch {}
+}
+async function localNetworkState() {
+	try { return (await navigator.permissions.query({ name: LOCAL_NETWORK_PERMISSION })).state; } catch { return "unavailable"; }
+}
+// What actually happens to a socket to the local Wisp: a server that is not
+// running refuses at once, and a request the browser is holding back for
+// permission never settles. That difference is the only honest signal we have.
+function wispReachable(ms = 4000, url = localWispUrl()) {
+	return new Promise((res) => {
+		let done = false;
+		let timer;
+		const ws = new WebSocket(url);
+		ws.binaryType = "arraybuffer";
+		const fin = (how) => {
+			if (done) return;
+			done = true;
+			clearTimeout(timer);
+			ws.onopen = ws.onerror = ws.onclose = null;
+			try { ws.close(); } catch {}
+			res(how);
+		};
+		ws.onopen = () => fin("open");
+		ws.onerror = () => fin("error");
+		ws.onclose = () => fin("error");
+		timer = setTimeout(() => fin("held"), ms);
+	});
+}
+// The banner under the header: only for a local Wisp that does not reach.
+function showNetBanner(kind, url = localWispUrl()) {
+	const el = $("net-banner");
+	const cmd = $("net-banner-cmd");
+	// The one-line command is only the answer for the standard port; a custom
+	// URL is the person's own server and we say nothing about how to run it.
+	cmd.classList.toggle("hidden", !(kind === "error" && url.replace(/\/+$/, "") === LOCAL_WISP));
+	$("net-banner-text").textContent = kind === "held"
+		? "Chrome is holding the connection to the Wisp on your machine until you allow local network access."
+		: kind === "denied"
+			? "Local network access is blocked for this site. Allow it from the icon beside the address bar, then reload."
+			: `Nothing answered on ${url}. Is the Wisp command running there? (Firefox and Safari block this outright.)`;
+	$("net-banner-go").classList.toggle("hidden", kind === "denied");
+	el.dataset.kind = kind;
+	el.classList.remove("hidden");
+}
+const hideNetBanner = () => $("net-banner").classList.add("hidden");
+$("net-banner-x").addEventListener("click", hideNetBanner);
+$("net-banner-go").addEventListener("click", async () => {
+	// This click is the gesture: the browser only asks about a local-network
+	// request raised inside one. Wait long enough for the person to answer.
+	const go = $("net-banner-go");
+	go.disabled = true;
+	go.textContent = "Allow in Chrome…";
+	const url = localWispUrl();
+	const how = await wispReachable(12000, url);
+	go.disabled = false;
+	go.textContent = "Allow & retry";
+	if (how === "open") { location.reload(); return; }
+	showNetBanner(how, url);
 });
 
 // ---- guest helpers -------------------------------------------------------
@@ -819,7 +933,7 @@ async function main() {
 	}
 	modelEl.value = cfg.defaultModel;
 
-	bootLog(`Starting the kernel · network: ${settings.net === "fetch" ? "direct (fetch)" : wispUrl}`);
+	bootLog(`Starting the kernel · network: ${settings.net === "fetch" ? "direct (fetch)" : settings.net === "local" ? "Wisp on this machine" : wispUrl}`);
 	const t0 = performance.now();
 	let distro;
 	try {
@@ -881,6 +995,22 @@ async function main() {
 	// Don't pop the on-screen keyboard on touch devices; the user taps the box.
 	if (window.matchMedia("(hover: hover)").matches) promptEl.focus();
 	window.__kelir = { kernel, runTurn, cfg, get busy() { return busy; } };
+	await checkLocalWisp(settings);
+}
+
+// A local Wisp on a public https page is the one mode that can boot into a
+// guest with no network and no visible reason: the request waits for a
+// permission Chrome will not ask for on its own. Look once the kernel is up and
+// say which of the two it is; the banner's button supplies the click.
+async function checkLocalWisp(settings) {
+	// Only a Wisp on this machine can be blocked by the browser, and only from a
+	// page that is not already trusted (see the note above askLocalNetwork).
+	const url = wispUrlFor(settings);
+	if (!isLocalWisp(url) || !window.isSecureContext) return;
+	const how = await wispReachable(4000, url);
+	if (how === "open") return;
+	setStatus("no network", "err", "offline");
+	showNetBanner(how === "held" && (await localNetworkState()) === "denied" ? "denied" : how, url);
 }
 
 // Render hooks for the UI tests and design review (no model needed).

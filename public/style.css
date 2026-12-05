@@ -474,6 +474,15 @@ dialog#settings::backdrop { background: rgba(14, 7, 2, .68); backdrop-filter: bl
 .opt .d code { font-size: .92em; color: var(--text-2); }
 #set-wisp { width: 100%; height: 42px; margin-top: 8px; padding: 0 14px; background: var(--code-bg); border: 1px solid var(--line-strong); border-radius: var(--r-md); font: 13px var(--mono); outline: none; transition: border-color .15s, box-shadow .15s, opacity .15s; }
 #set-wisp:disabled { opacity: .4; }
+.field-note { margin-top: 12px; }
+.field-note small { display: block; margin-top: 10px; line-height: 1.5; font-size: 12.5px; color: var(--dim); }
+.field-note small:first-child { margin-top: 0; }
+#settings .code { margin: 0; }
+#settings .code pre { margin: 0; padding: 11px 14px; overflow-x: auto; font: 12.5px/1.5 var(--mono); color: var(--text); background: transparent; white-space: pre-wrap; overflow-wrap: anywhere; }
+#settings .code-head { padding: 4px 6px 4px 12px; font-size: 11px; }
+#wisp-custom { margin-top: 10px; }
+#wisp-custom #set-wisp { margin-top: 0; }
+.btn.small { height: 34px; padding: 0 14px; font-size: 13px; border-radius: 10px; }
 .actions { display: flex; justify-content: flex-end; gap: 10px; margin: 4px -22px -22px; padding: 14px 22px 22px; position: sticky; bottom: 0; background: linear-gradient(180deg, transparent, var(--surface) 28%); }
 .btn { height: 42px; padding: 0 18px; border-radius: 12px; font-weight: 600; font-size: 14px; border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); transition: background .15s, transform .15s, filter .15s; }
 .btn:hover { background: var(--surface-3); }
@@ -481,6 +490,19 @@ dialog#settings::backdrop { background: rgba(14, 7, 2, .68); backdrop-filter: bl
 .btn.primary { border: 0; color: var(--accent-ink); background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 8px 20px -8px color-mix(in srgb, var(--accent) 70%, transparent); }
 .btn.primary:hover { filter: brightness(1.07); }
 #settings .err { margin: 0 0 14px; padding: 9px 12px; font-size: 13px; color: var(--err); background: var(--err-soft); border-radius: var(--r-sm); }
+
+/* ---------- network banner ---------- */
+#net-banner {
+	display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap;
+	margin: 0 auto 10px; padding: 10px 12px; max-width: var(--col);
+	font-size: 13px; line-height: 1.45; color: var(--text);
+	background: var(--err-soft); border: 1px solid color-mix(in srgb, var(--err) 38%, transparent); border-radius: var(--r-md);
+}
+#net-banner .icon { width: 16px; height: 16px; color: var(--err); flex: 0 0 auto; }
+#net-banner-text { flex: 1 1 240px; min-width: 0; }
+#net-banner-cmd { flex: 1 1 100%; order: 3; padding: 6px 10px; font: 12.2px var(--mono); color: var(--text); background: var(--code-bg); border: 1px solid var(--line); border-radius: var(--r-sm); overflow-x: auto; white-space: nowrap; }
+#net-banner .btn.small { flex: 0 0 auto; margin-left: auto; }
+#net-banner .icon-btn { width: 30px; height: 30px; flex: 0 0 auto; }
 
 /* ---------- toast ---------- */
 #toast {
