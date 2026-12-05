@@ -7,8 +7,8 @@ persists in the browser, so it survives reloads.
 
 **There is no server.** `npm run build` produces `dist/`, a folder of static
 files: serve it with nginx, Caddy, `python3 -m http.server`, GitHub Pages, anything.
-Your OpenRouter key is typed into the page and kept in your browser's
-`localStorage`; it is only ever sent to OpenRouter.
+You connect OpenRouter with one click — or paste a key if you'd rather — and it is kept in your
+browser's `localStorage`; it is only ever sent to OpenRouter.
 
 ```
 browser tab
@@ -16,7 +16,6 @@ browser tab
 │                                   └── OpenRouter, via one of:
 │                                        · direct   the page's own fetch()      (default)
 │                                        · Wisp     a WebSocket TCP proxy URL
-│                                        · local    Wisp on 127.0.0.1:5001, one command
 └─ browser disk ────── /home/user survives reloads
 ```
 
@@ -26,7 +25,6 @@ browser tab
 |---|---|---|
 | **Direct (fetch)**, default | OpenRouter only | `public/net-fetch.mjs`: a custom unkernel `NetBackend`. The guest speaks plain HTTP to `openrouter.ai` (`KELIR_BASE_URL=http://openrouter.ai/api/v1`); the backend parses that request (POST bodies, chunked uploads), replays it with the page's `fetch()` and streams the response back (SSE works). No proxy, no third party. The kernel runs on the page's thread with an IndexedDB disk, because a worker can only build network *specs*, not objects. |
 | **Custom Wisp URL** | the whole internet | any [Wisp](https://github.com/MercuryWorkshop/wisp-protocol) server you run. |
-| **On this machine** (Chrome/Chromium) | the whole internet, over your own connection | the same Wisp server, run on the computer holding the browser: `npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE`, then the page uses `ws://127.0.0.1:5001`. Nothing to host, no third party. The page may only reach loopback after the browser's Local Network Access permission: Chrome asks once ("access other apps and services on this device") and the request waits until you allow it, so allow it when the banner under the header asks; Firefox and Safari block it outright. Pages served from localhost, the LAN or the tailnet are already trusted and get no prompt. |
 
 There is deliberately no preset for MercuryWorkshop's public demo Wisp server (it asks not to be used by public-facing sites). unkernel's own `wss://wisp.unkernel.dev:6680/` is origin-allowlisted (404 to anyone
 else); to use it, ask its author to allowlist your origin.
@@ -58,6 +56,80 @@ cargo +nightly zigbuild --release --target aarch64-unknown-linux-musl
 KELIR_BIN=target/aarch64-unknown-linux-musl/release/kelir npm run build
 ```
 
+## The on-device model (no key, no network)
+
+The welcome dialog's third source, **On-device**, runs a 1.7B model inside the tab
+instead of calling OpenRouter. Nothing leaves the browser after the one-time
+download.
+
+| | |
+|---|---|
+| Weights | [LFM3-1.7B](https://huggingface.co/LiquidAI), `Q2_K` GGUF (750 MB) from mradermacher's i1 set, pinned to one commit |
+| Engine | [wllama](https://github.com/ngxson/wllama) 4 — llama.cpp compiled to wasm, with its WebGPU backend |
+| Cache | the `ModelManager` keeps the file in the browser's Cache Storage; a reload re-reads it in ~3 s with zero network requests |
+| Guest view | an OpenAI-compatible endpoint at `http://local.llm/v1`, answered by the page's `fetch()` hook (`public/local-llm.mjs`) |
+
+The kernel's custom `NetBackend` is what makes this possible: the guest speaks
+plain HTTP to a routed name, and the page decides to answer it locally rather
+than replay it over the network. The same mechanism a Wisp or a proxy would use,
+with the model at the far end.
+
+What it costs and what it is like, measured on a laptop AMD iGPU with Chrome 158
+(2026-12-05):
+
+- **~1.45 GB** of RSS for the whole browser profile (weights + guest + page).
+- **Prompt reading is the wait**: ~49 s for the agent's ~1.7k-token system prompt
+  (≈35 tok/s prefill on the GPU). Cached prefixes make every later turn ~1 s.
+- **A turn with one tool call is ~55 s**; the model answers correctly and stays
+  on task, but it is a 1.7B 2-bit model — keep to one or two steps.
+- WebGPU is used when the adapter has `shader-f16`, else the CPU path at a quarter
+  of the speed. `n_gpu_layers`, `n_batch` and flash-attention were benched too:
+  batch size and FA make no difference here, the bottleneck is shader throughput.
+
+The guest's TCP stack resets a connection whose peer goes ~31 s without sending
+(it retransmits and gives up), which is exactly what a prefill looks like. The
+engine therefore writes an SSE comment (`: keepalive`) every 5 s; the client skips
+it and the socket stays open.
+
+LFM3 thinks before it answers by default. Through a template flag
+(`chat_template_kwargs.enable_thinking = false`, set in `local-llm.mjs`) that is
+turned off: with thinking on, the model spent the entire token budget in
+`reasoning_content` and never called a tool.
+
+`npm run test:local` serves `dist/` with the COOP/COEP headers the kernel needs (8792)
+and drives the whole path — download, cache, boot, one turn, cached reload — against
+a profile of its own.
+
+## Connecting OpenRouter
+
+The settings dialog offers **Connect OpenRouter**: a PKCE OAuth flow with no client
+secret (there is no server to keep one on) and no key to copy.
+
+1. The page generates a `code_verifier`, keeps it in `sessionStorage`, and sends
+   `base64url(SHA-256(verifier))` to `https://openrouter.ai/auth` along with a
+   callback to this page. It also prefills `key_label=bayang`, `limit=0.01` and
+   `expiration=7-days`, so the key the person gets is capped at one cent and dies
+   after a week — free models need no credit, so the cap never gets in the way.
+2. Back on `/?code=…`, the code is stripped from the URL, checked against the
+   `state` sent out, and exchanged at `POST /api/v1/auth/keys`. The key lands in
+   `bayang.settings` exactly where a pasted one does, and the dialog shows what it
+   is (`$0.01 of $0.01 left · expires 2026-12-12 · N free requests left today`)
+   from `GET /api/v1/key`.
+3. **Headless fallback:** "On a browser where the redirect cannot come back?" omits
+   `callback_url`, which makes OpenRouter show the code on screen; paste that. This
+   covers a copy served from a host that mangles the query, and `state` is not
+   returned in that mode.
+
+`limit` is `0.01` and not `0` on purpose: OpenRouter documents it as "a positive
+amount", and an invalid value silently falls back to the form's default — *no cap
+at all*.
+
+**What this does not fix:** the key is still in `localStorage`, which OpenRouter's
+docs advise against. A static page has nowhere better to put it; the gains are a
+single click, a labelled and capped key, and an expiry that a hand-pasted key
+usually lacks. Anything on the origin can read it, so do not host this page beside
+untrusted apps.
+
 ## Serve
 
 ```bash
@@ -82,6 +154,7 @@ Headless Chromium (playwright-core) drives the built site. They need a working
 
 ```bash
 node test/net-fetch.test.mjs                         # unit: the fetch backend, no network
+npm run test:oauth                                   # the connect flow, against a local mock: no key, no internet
 APP_URL=http://127.0.0.1:8791/ node test/e2e.mjs     # boot + one agent turn (NET=fetch|custom)
 APP_URL=… node test/e2e-extra.mjs                    # key dialog, persistence across reload, main-thread stalls
 APP_URL=… npm run test:mobile                        # 320 / 390 / 412 px, keyboard shrink
@@ -110,4 +183,5 @@ public/coi-sw.js        service worker that adds cross-origin isolation on dumb 
 image/                  Dockerfile + bake.sh: the guest image
 scripts/build.mjs       build → dist/
 test/                   unit test + playwright drivers
+test/oauth-mock.mjs     a stand-in openrouter.ai that serves dist/ and checks PKCE for real
 ```

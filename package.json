@@ -14,9 +14,12 @@
     "deploy": "node scripts/deploy.mjs",
     "test:ui": "node test/m-ui.mjs",
     "test:mobile": "node test/mobile.mjs",
-    "test:net": "node test/net-fetch.test.mjs"
+    "test:net": "node test/net-fetch.test.mjs",
+    "test:oauth": "node test/oauth.mjs",
+    "test:local": "node test/local-run.mjs"
   },
   "dependencies": {
+    "@wllama/wllama": "^4.0.0",
     "unkernel": "^0.3.0-261202-b033dc7"
   },
   "devDependencies": {

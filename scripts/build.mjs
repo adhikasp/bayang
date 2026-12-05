@@ -2,8 +2,12 @@
 //
 //   dist/index.html, app.mjs, …   the page (from public/)
 //   dist/vm/                     the unkernel SDK + wasm (from node_modules)
+//   dist/llm/                    wllama (llama.cpp in wasm) for the optional on-device model; the
+//                                weights themselves are fetched from Hugging Face at runtime
 //   dist/assets/image.erofs       OUR guest image: the stock unkernel Alpine with
-//                                 bash, git, curl and kelir baked in (image/)
+//                                 bash, git, curl, python3 and kelir baked in (image/), plus
+//                                 kelir's base prompt and the guest's runtime facts at
+//                                 ~/.config/kelir/prompt.md (image/prompt.md)
 //
 // Inputs, cached in vendor/ (gitignored):
 //   vendor/alpine.erofs   the stock image from the unkernel release matching the SDK
@@ -21,7 +25,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VENDOR = path.join(ROOT, "vendor");
 const DIST = path.join(ROOT, "dist");
 const TAG = process.env.UNKERNEL_TAG || JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules/unkernel/package.json"), "utf8")).version.replace(/^0\.3\.0-/, "v0.3.0-");
-const PACKAGES = process.env.IMAGE_PACKAGES || "bash git curl";
+const PACKAGES = process.env.IMAGE_PACKAGES || "bash git curl python3";
 const rel = (p) => path.relative(ROOT, p);
 
 function run(cmd, args, opts = {}) {
@@ -43,9 +47,19 @@ if (!fs.existsSync(stock)) {
 	fs.writeFileSync(stock, Buffer.from(await res.arrayBuffer()));
 }
 const kelir = path.join(VENDOR, "kelir");
+// KELIR_BIN copies a binary in for this build (the guest is aarch64; the dev box
+// is usually x86_64). A binary that is not aarch64 would bake an image that
+// boots and then fails every command, so refuse it here instead of at first use.
+const elfMachine = (p) => {
+	const b = fs.readFileSync(p);
+	return b.length > 20 && b[0] === 0x7f && b[1] === 0x45 ? b.readUInt16LE(18) : 0;
+};
 if (process.env.KELIR_BIN) {
+	if (elfMachine(process.env.KELIR_BIN) !== 183) throw new Error(`KELIR_BIN=${process.env.KELIR_BIN} is not an aarch64 ELF (the guest is ARM64; see README "Getting a kelir binary")`);
 	fs.copyFileSync(process.env.KELIR_BIN, kelir);
 	fs.chmodSync(kelir, 0o755);
+} else if (process.env.ALLOW_HOST_KELIR !== "1" && fs.existsSync(kelir) && elfMachine(kelir) !== 183) {
+	throw new Error("vendor/kelir is not an aarch64 ELF: the guest would boot and every command would fail. Rebuild with KELIR_BIN=/path/to/static-aarch64-kelir (README \"Getting a kelir binary\").");
 }
 if (!fs.existsSync(kelir)) {
 	throw new Error("vendor/kelir is missing: set KELIR_BIN=/path/to/static-aarch64-kelir (README: Getting a kelir binary)");
@@ -54,7 +68,7 @@ if (!fs.existsSync(kelir)) {
 // ---- image ----------------------------------------------------------------
 const image = path.join(DIST, "assets", "image.erofs");
 fs.mkdirSync(path.dirname(image), { recursive: true });
-const inputs = [stock, kelir, path.join(ROOT, "image/Dockerfile"), path.join(ROOT, "image/bake.sh")];
+const inputs = [stock, kelir, path.join(ROOT, "image/Dockerfile"), path.join(ROOT, "image/bake.sh"), path.join(ROOT, "image/prompt.md")];
 const stamp = path.join(VENDOR, "image.packages");
 const samePackages = fs.existsSync(stamp) && fs.readFileSync(stamp, "utf8") === PACKAGES;
 if (!process.env.FORCE && samePackages && mtime(image) > Math.max(...inputs.map(mtime))) {
@@ -66,7 +80,8 @@ if (!process.env.FORCE && samePackages && mtime(image) > Math.max(...inputs.map(
 	try {
 		run("docker", [
 			"run", "--rm", "-e", `PACKAGES=${PACKAGES}`,
-			"-v", `${stock}:/in/alpine.erofs:ro`, "-v", `${kelir}:/in/kelir:ro`, "-v", `${out}:/out`,
+			"-v", `${stock}:/in/alpine.erofs:ro`, "-v", `${kelir}:/in/kelir:ro`,
+			"-v", `${path.join(ROOT, "image/prompt.md")}:/in/prompt.md:ro`, "-v", `${out}:/out`,
 			"bayang-bake",
 		], { stdio: ["ignore", "ignore", "inherit"] });
 		fs.copyFileSync(path.join(out, "image.erofs"), image);
@@ -91,4 +106,9 @@ function copyDir(from, to, skip = () => false, top = true) {
 copyDir(path.join(ROOT, "public"), DIST, (n, top) => top && n === "assets");
 // the SDK: the browser entry, its chunks and the wasm; not the CLI or the Node entry
 copyDir(path.join(ROOT, "node_modules/unkernel/dist"), path.join(DIST, "vm"), (n, top) => (top && /^(cli|node)\./.test(n)) || n.endsWith(".d.mts"));
+// wllama: one self-contained ES module plus its wasm (no weights here)
+const llmSrc = path.join(ROOT, "node_modules/@wllama/wllama/esm");
+fs.mkdirSync(path.join(DIST, "llm", "wasm"), { recursive: true });
+fs.copyFileSync(path.join(llmSrc, "index.js"), path.join(DIST, "llm", "index.js"));
+fs.copyFileSync(path.join(llmSrc, "wasm", "wllama.wasm"), path.join(DIST, "llm", "wasm", "wllama.wasm"));
 console.log(`site: ${rel(DIST)}/ ready — serve it with any static server (see README)`);

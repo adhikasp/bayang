@@ -1,8 +1,10 @@
-// The page: boot unkernel (Linux in wasm) from our baked image (bash, git, curl
-// and kelir are already in it), then run `kelir run --json` inside the VM for
+// The page: boot unkernel (Linux in wasm) from our baked image (bash, git, curl,
+// python3 and kelir, plus kelir's base prompt, are already in it), then run
+// `kelir run --json` inside the VM for
 // every message and stream its event log into the chat. Nothing of the agent
 // runs outside the page, and there is no server: this is all static files. The
-// OpenRouter key and the network choice live in the browser (settings dialog).
+// OpenRouter key (or the choice of the on-device model) and the network choice
+// live in the browser (settings dialog).
 import { createKernel, NetStack } from "./vm/web.mjs";
 import { fetchBackend } from "./net-fetch.mjs";
 
@@ -44,77 +46,323 @@ const DEFAULT_MODEL = "stealth/tinsel-alpha";
 // Guest-visible plain-HTTP host -> the https origin the page's fetch() replays it against.
 const FETCH_HOSTS = { "openrouter.ai": "https://openrouter.ai" };
 const FETCH_BASE_URL = "http://openrouter.ai/api/v1";
-// The third network mode: a Wisp server the person runs on the machine they are
-// sitting at. Loopback only (Chrome refuses any other private address from a
-// public page anyway). Plain ws:// is fine from an https page, because an
-// allowed local-network request is exempt from the mixed-content check.
-const LOCAL_WISP = "ws://127.0.0.1:5001";
-const WISP_CMD = "npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE";
+// The on-device model (wllama in this tab) lives in its own module, loaded only when chosen.
+const GUEST_MIB_LOCAL = 768; // leave room in the tab for the model's own memory
+let localLlm = null;
+const loadLocalLlm = () => (localLlm ||= import("./local-llm.mjs"));
+const sourceOf = () => settingsEl.querySelector('input[name="src"]:checked')?.value || "openrouter";
+
+// A Wisp server on this machine: loopback only (the browser refuses to reach
+// any other private address from a public page anyway). Plain ws:// is fine
+// here because Chrome exempts an allowed local-network request from the
+// mixed-content check.
 const LOOPBACK = /^(127(?:\.\d{1,3}){3}|localhost|\[::1\]|0\.0\.0\.0)$/i;
 function wispHost(url) {
 	try {
 		const u = new URL(String(url).trim());
-		return u.hostname.replace(/^\[|\]$/g, "");
+		return { host: u.hostname.replace(/^\[|\]$/g, ""), path: u.pathname || "/", ws: u.protocol === "ws:" };
 	} catch {
-		return "";
+		return null;
 	}
 }
-const isLocalWisp = (url) => LOOPBACK.test(wispHost(url));
+const isLocalWisp = (url) => { const h = wispHost(url); return !!h && LOOPBACK.test(h.host); };
+const LOCAL_WISP = "ws://127.0.0.1:5001";
+const WISP_CMD = "npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE";
 
 function loadSettings() {
 	let s = {};
 	try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"); } catch {}
-	return { key: s.key || "", net: s.net === "local" || s.net === "custom" ? s.net : "fetch", wisp: s.wisp || "", model: s.model || "" };
+	return {
+		key: s.key || "",
+		provider: s.provider === "local" ? "local" : "openrouter",
+		net: s.provider !== "local" && s.net === "custom" ? "custom" : "fetch",
+		wisp: s.wisp || "",
+		model: s.model || "",
+	};
 }
+// ---- OpenRouter connect (OAuth PKCE) -------------------------------------
+// One click instead of "mint a key, copy it, paste it". The page is a public
+// static site, so there is no server and no client secret: PKCE carries the
+// proof instead. The verifier never leaves this tab (sessionStorage, like any
+// OAuth client does), the code comes back in the URL, and the exchange is one
+// CORS-open POST straight to OpenRouter. OpenRouter's docs warn against keeping
+// a key in localStorage; bayang has no server to keep it on, so the settings
+// copy stays — the OAuth flow's gains are a click, a labelled key, and a hard
+// cap and expiry that a hand-pasted key usually lacks.
+const OR = {
+	auth: "https://openrouter.ai/auth",
+	exchange: "https://openrouter.ai/api/v1/auth/keys",
+	keyInfo: "https://openrouter.ai/api/v1/key",
+	// Prefilled on OpenRouter's consent form. Free models cost nothing, so the
+	// cap only bounds what a leaked key could spend on paid models, and the
+	// expiry makes a leaked one die on its own. Both stay editable by the person.
+	//
+	// The cap is 0.01, not 0: OpenRouter documents `limit` as "a positive amount",
+	// and an invalid value silently falls back to the form's default — *no cap*.
+	// One cent is the cheapest way to say "this key cannot spend".
+	keyLabel: "bayang",
+	limit: "0.01",
+	expiration: "7-days",
+	verifierKey: "bayang.oauth.verifier",
+	stateKey: "bayang.oauth.state",
+	// A test points these at a local mock by setting globalThis.__bayangEndpoints
+	// before this module runs; in production it is unset.
+	...(globalThis.__bayangEndpoints || {}),
+};
+
+function b64url(bytes) {
+	let s = "";
+	for (const b of bytes) s += String.fromCharCode(b);
+	return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function pkceChallenge(verifier) {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+	return b64url(new Uint8Array(digest));
+}
+
+/** Start the flow: remember verifier + state for this tab, then leave the page. */
+async function connectStart({ headless = false } = {}) {
+	const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+	const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+	sessionStorage.setItem(OR.verifierKey, verifier);
+	sessionStorage.setItem(OR.stateKey, state);
+	const q = new URLSearchParams({
+		code_challenge: await pkceChallenge(verifier),
+		code_challenge_method: "S256",
+		key_label: OR.keyLabel,
+		limit: OR.limit,
+		expiration: OR.expiration,
+	});
+	if (headless) {
+		// No callback_url: OpenRouter shows the code instead of redirecting, so a
+		// browser that cannot reach this origin (or a copy served from a host that
+		// strips the query) still works. `state` is not returned in this mode.
+		window.open(OR.auth + "?" + q, "_blank", "noopener");
+		$("or-paste-row").classList.remove("hidden");
+		$("or-paste").focus();
+		return;
+	}
+	q.set("callback_url", location.origin + location.pathname);
+	q.set("state", state);
+	// Let the guest's page cache reach the data disk before this tab navigates.
+	try { await kernel?.sync?.({ timeout: 5000 }); } catch {}
+	location.assign(OR.auth + "?" + q);
+}
+
+/** Exchange a code for a key. Returns the key or throws a sentence. */
+async function exchangeCode(code) {
+	const verifier = sessionStorage.getItem(OR.verifierKey);
+	if (!verifier) throw new Error("This tab has no code verifier any more: start the connect again.");
+	let res;
+	try {
+		res = await fetch(OR.exchange, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: "S256" }),
+		});
+	} catch (e) {
+		throw new Error("Could not reach OpenRouter: " + (e.message || e));
+	}
+	const body = await res.json().catch(() => ({}));
+	if (!res.ok || !body.key) {
+		const why = body?.error?.message || `HTTP ${res.status}`;
+		// 400 is the documented "wrong challenge method" answer; a 403 is a bad or
+		// expired code. Both mean one thing here: start over.
+		throw new Error(`${why}. Start the connect again (codes last 10 minutes).`);
+	}
+	sessionStorage.removeItem(OR.verifierKey);
+	sessionStorage.removeItem(OR.stateKey);
+	return body.key;
+}
+
+/** What this key is allowed to do: a sentence for the settings dialog. */
+async function describeKey(key) {
+	let res;
+	try {
+		res = await fetch(OR.keyInfo, { headers: { authorization: `Bearer ${key}` } });
+	} catch (e) {
+		return { text: "Saved, but OpenRouter could not be reached to check it.", cls: "", user: null };
+	}
+	if (res.status === 401 || res.status === 403) {
+		return { text: "OpenRouter rejected this key. Connect again or paste another.", cls: "bad", user: null };
+	}
+	const info = (await res.json().catch(() => ({})))?.data || {};
+	const parts = [];
+	if (info.limit !== null && info.limit !== undefined) {
+		const left = Number(info.limit_remaining ?? info.limit ?? 0);
+		parts.push(`$${left.toFixed(2)} of $${Number(info.limit).toFixed(2)} left`);
+	}
+	if (info.limit_reset) parts.push(`resets ${info.limit_reset}`);
+	if (info.expires_at) parts.push(`expires ${String(info.expires_at).slice(0, 10)}`);
+	const free = info.free_model_daily_requests;
+	if (free && Number.isFinite(free.remaining)) parts.push(`${free.remaining} free requests left today`);
+	if (info.is_free_tier === true) parts.push("account on the free tier");
+	const text = parts.length ? "Key ready: " + parts.join(" · ") + "." : "Key ready.";
+	return { text, cls: "ok", user: info.label || null };
+}
+
+function showOrStatus(text, cls = "") {
+	const el = $("or-status");
+	if (!text) { el.classList.add("hidden"); el.textContent = ""; return; }
+	el.textContent = text;
+	el.className = "or-status" + (cls ? " " + cls : "");
+}
+
+/** The ?code= branch. Runs before main(); on success it boots with the new key. */
+async function finishConnect() {
+	const url = new URL(location.href);
+	const code = url.searchParams.get("code");
+	const gotState = url.searchParams.get("state");
+	const err = url.searchParams.get("error");
+	url.searchParams.delete("code");
+	url.searchParams.delete("state");
+	url.searchParams.delete("error");
+	url.searchParams.delete("error_description");
+	// Strip the code from the address bar and this tab's history before anything
+	// else: it is single-use, but it does not belong in a screenshot or a sync.
+	history.replaceState(null, "", url.pathname + url.search + url.hash);
+	if (!code && !err) return false;
+	bootEl.classList.add("hidden");
+	setStatus("connecting", "", "connect");
+	try {
+		if (err) throw new Error(`OpenRouter said: ${err}`);
+		const want = sessionStorage.getItem(OR.stateKey);
+		if (want && gotState && want !== gotState) {
+			throw new Error("The callback does not belong to this tab's request. Start the connect again.");
+		}
+		const key = await exchangeCode(code);
+		saveSettings({ provider: "openrouter", key });
+		describeKey(key).then((k) => showOrStatus(k.text, k.cls));
+		location.reload();
+		return true;
+	} catch (e) {
+		openSettings({ required: !loadSettings().key });
+		showOrStatus(e.message || String(e), "bad");
+		return true;
+	}
+}
+
+$("or-connect").addEventListener("click", () => {
+	showOrStatus("");
+	connectStart().catch((e) => showOrStatus("Could not start: " + (e.message || e), "bad"));
+});
+$("or-headless").addEventListener("click", () => {
+	connectStart({ headless: true }).catch((e) => showOrStatus("Could not start: " + (e.message || e), "bad"));
+});
+$("or-paste-go").addEventListener("click", async () => {
+	const code = $("or-paste").value.trim();
+	if (!code) return showOrStatus("Paste the code OpenRouter showed you.", "bad");
+	showOrStatus("Exchanging the code…");
+	try {
+		const key = await exchangeCode(code);
+		saveSettings({ provider: "openrouter", key });
+		describeKey(key).then((k) => showOrStatus(k.text, k.cls));
+		location.reload();
+	} catch (e) {
+		showOrStatus(e.message || String(e), "bad");
+	}
+});
+
 function saveSettings(patch) {
 	localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...loadSettings(), ...patch }));
 }
 document.body.dataset.net = loadSettings().net;
 function wispUrlFor(s) {
-	if (s.net === "local") return LOCAL_WISP;
 	if (s.net === "custom") return s.wisp.trim();
 	return "";
 }
 
 const settingsEl = $("settings");
-const netOf = () => settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
-// The local mode shows its one-line command; the custom mode shows its URL box.
-function paintNet() {
-	const net = netOf();
-	$("set-wisp").disabled = net !== "custom";
-	$("wisp-custom").classList.toggle("hidden", net !== "custom");
-	$("wisp-help").classList.toggle("hidden", net !== "local");
+// The local-Wisp card shows one runnable line; the hint under it explains what
+// the browser will ask for, and says so early if this browser cannot do it.
+function paintWispHelp() {
+	const on = settingsEl.querySelector('input[name="net"]:checked')?.value === "custom";
+	$("wisp-help").classList.toggle("hidden", !on);
+	$("wisp-local").classList.toggle("hidden", $("set-wisp").value.trim() === LOCAL_WISP);
 }
-function openSettings({ required = false } = {}) {
+async function paintLocalState() {
+	let cached = false;
+	try { cached = await (await loadLocalLlm()).isCached(); } catch {}
+	const size = "750 MB";
+	$("local-state").textContent = cached ? `Downloaded (${size}), kept in this browser` : `Not downloaded yet (${size})`;
+	$("local-tag").textContent = cached ? "ready" : "download";
+	$("local-remove").classList.toggle("hidden", !cached);
+}
+function paintSource() {
+	const local = sourceOf() === "local";
+	$("key-field").classList.toggle("hidden", local);
+	$("net-field").classList.toggle("hidden", local);
+	$("local-field").classList.toggle("hidden", !local);
+	if (local) paintLocalState();
+}
+for (const r of settingsEl.querySelectorAll('input[name="src"]')) r.addEventListener("change", paintSource);
+$("local-remove").addEventListener("click", async () => {
+	try { await (await loadLocalLlm()).removeCached(); } catch (e) { toast("Could not remove: " + (e.message || e)); }
+	paintLocalState();
+});
+function openSettings({ required = false, localNetwork = false } = {}) {
 	const s = loadSettings();
+	for (const r of settingsEl.querySelectorAll('input[name="src"]')) r.checked = r.value === s.provider;
+	paintSource();
 	$("set-key").value = s.key;
 	for (const r of settingsEl.querySelectorAll('input[name="net"]')) r.checked = r.value === s.net;
 	$("set-wisp").value = s.wisp;
-	paintNet();
-	$("set-cancel").classList.toggle("hidden", required);
-	resetEl.closest(".field").classList.toggle("hidden", required);
-	$("dlg-title").textContent = required ? "Welcome to kelir" : "Settings";
-	$("dlg-sub").textContent = required ? "Add an OpenRouter key to start your agent" : "Stored in this browser only";
-	$("set-save").textContent = required ? "Start" : "Save & restart";
+	// A saved key gets a live sentence (cap left, expiry, free requests today).
+	if (s.provider === "openrouter" && s.key) {
+		showOrStatus("Checking this key…");
+		describeKey(s.key).then((k) => showOrStatus(k.text, k.cls));
+	} else {
+		showOrStatus("");
+	}
+	$("set-wisp").disabled = s.net !== "custom";
+	paintWispHelp();
+	// A required first run and the local-network grant are both a dead end only
+	// through the button: no Cancel, no disk reset, no Escape (see below).
+	$("set-cancel").classList.toggle("hidden", required || localNetwork);
+	resetEl.closest(".field").classList.toggle("hidden", required || localNetwork);
+	$("dlg-title").textContent = localNetwork ? "One more click" : required ? "Welcome to kelir" : "Settings";
+	$("dlg-sub").textContent = localNetwork ? "Allow this page to reach the Wisp on your machine" : required ? "Choose how your agent thinks" : "Stored in this browser only";
+	$("set-save").textContent = localNetwork ? "Allow &amp; start" : required ? "Start" : "Save & restart";
 	settingsEl.dataset.required = required ? "1" : "";
+	settingsEl.dataset.localNetwork = localNetwork ? "1" : "";
 	document.querySelector("#settings .err")?.remove();
 	if (!settingsEl.open) settingsEl.showModal();
-	setTimeout(() => $("set-key").focus(), 30);
+	setTimeout(() => (localNetwork ? $("set-save") : sourceOf() === "local" ? settingsEl.querySelector('input[name="src"]:checked') : $("set-key"))?.focus(), 30);
 }
 for (const r of settingsEl.querySelectorAll('input[name="net"]')) {
-	r.addEventListener("change", paintNet);
+	r.addEventListener("change", () => { $("set-wisp").disabled = r.value !== "custom" || !r.checked; paintWispHelp(); });
 }
-$("settings-btn").addEventListener("click", () => openSettings());
+$("set-wisp").addEventListener("input", paintWispHelp);
+$("wisp-local").addEventListener("click", () => {
+	$("set-wisp").value = LOCAL_WISP;
+	settingsEl.querySelector('input[name="net"][value="custom"]').checked = true;
+	$("set-wisp").disabled = false;
+	paintWispHelp();
+	askLocalNetwork(LOCAL_WISP);
+});
+$("settings-btn").addEventListener("click", () => {
+	openSettings();
+	// Picking a local Wisp here and saving is also a gesture: ask now, so the
+	// reload it triggers finds the permission already settled.
+	if (settingsEl.querySelector('input[name="net"]:checked')?.value === "custom" && isLocalWisp($("set-wisp").value)) {
+		askLocalNetwork($("set-wisp").value.trim());
+	}
+});
 $("set-cancel").addEventListener("click", () => settingsEl.close());
-settingsEl.addEventListener("cancel", (e) => { if (settingsEl.dataset.required) e.preventDefault(); });
+settingsEl.addEventListener("cancel", (e) => {
+	if (settingsEl.dataset.required || settingsEl.dataset.localNetwork) e.preventDefault();
+});
 $("settings-form").addEventListener("submit", (e) => {
 	e.preventDefault();
+	const provider = sourceOf();
 	const key = $("set-key").value.trim();
-	const net = netOf();
+	const net = provider === "local" ? "fetch" : settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
 	const wisp = $("set-wisp").value.trim();
-	const problem = !key ? "An OpenRouter API key is required."
+	const problem = provider === "openrouter" && !key ? "An OpenRouter API key is required."
 		: net === "custom" && !/^wss?:\/\//i.test(wisp) ? "The Wisp URL must start with wss:// (or ws://)."
-		: (net === "custom" && location.protocol === "https:" && /^ws:\/\//i.test(wisp) && !isLocalWisp(wisp)) ? "An https page can use a plain ws:// server only on this machine; anywhere else needs wss://."
+		: (net === "custom" && location.protocol === "https:" && /^ws:\/\//i.test(wisp) && !isLocalWisp(wisp))
+			? "An https page can use a plain ws:// server only on this machine (127.0.0.1 or localhost); any other host needs wss://."
 		: "";
 	if (problem) {
 		document.querySelector("#settings .err")?.remove();
@@ -124,11 +372,19 @@ $("settings-form").addEventListener("submit", (e) => {
 		$("settings-form").querySelector(".actions").before(p);
 		return;
 	}
-	saveSettings({ key, net, wisp: net === "custom" ? wisp : loadSettings().wisp });
-	// The local mode needs a request raised from a click to raise the browser's
-	// permission prompt at all: make it now, while this handler still owns the
-	// gesture, then reload (the answer belongs to the origin and survives it).
-	if (net === "local") askLocalNetwork();
+	// Switching source drops the other source's saved model id.
+	const switched = provider !== loadSettings().provider;
+	saveSettings({ provider, key, net, wisp, ...(switched ? { model: "" } : {}) });
+	// The dialog was opened only to get the local-network grant. *This* click is
+	// the gesture Chrome answers, so the socket is raised here and the boot runs
+	// straight away: a reload would throw the gesture away.
+	if (settingsEl.dataset.localNetwork) {
+		settingsEl.dataset.localNetwork = "";
+		askLocalNetwork(wisp);
+		settingsEl.close();
+		boot(loadSettings());
+		return;
+	}
 	location.reload();
 });
 
@@ -503,13 +759,12 @@ function syncTyping() {
 	scrollDown();
 }
 
-// copy buttons, one delegated listener (the chat's code blocks and the
-// local-Wisp command card in Settings share it)
+// copy buttons, one delegated listener
 function copy(text, btn) {
 	const label = btn?.querySelector("span");
 	navigator.clipboard?.writeText(text).then(
 		() => { if (label) { label.textContent = "Copied"; setTimeout(() => (label.textContent = "Copy"), 1400); } toast("Copied to clipboard"); },
-		() => { if (label) { label.textContent = "Failed"; setTimeout(() => (label.textContent = "Copy"), 1400); } toast("Could not copy: select the line"); },
+		() => { if (label) { label.textContent = "Copy"; } toast("Could not copy: select the line"); },
 	);
 }
 document.addEventListener("click", (e) => {
@@ -517,88 +772,6 @@ document.addEventListener("click", (e) => {
 	if (!b) return;
 	e.preventDefault();
 	copy(b.getAttribute("data-code") || "", b);
-});
-
-// ---- local Wisp: Chrome's Local Network Access --------------------------
-// A page on the public internet may not reach 127.0.0.1 until the person
-// allows it (Chrome's "access other apps and services on this device"). The
-// prompt is only answerable for a request raised from a user gesture, which a
-// Wisp client that connects on its own from a timer never has. So: raise a
-// socket inside each click that could plausibly be the yes (saving the mode, and
-// the banner's Allow & retry), and check afterwards rather than before. Where
-// the page is already trusted (served from the machine itself, the LAN or the
-// tailnet), the socket just opens and there is no prompt at all.
-const LOCAL_NETWORK_PERMISSION = "local-network-access";
-// The URL a click must raise: this mode's own Wisp (the custom one may also be
-// loopback, and that is gated exactly the same way).
-function localWispUrl() {
-	const s = loadSettings();
-	return wispUrlFor(s) || LOCAL_WISP;
-}
-function askLocalNetwork(url = localWispUrl()) {
-	try {
-		const ws = new WebSocket(url);
-		ws.binaryType = "arraybuffer";
-		ws.onerror = () => {};
-		setTimeout(() => { try { ws.close(); } catch {} }, 4000);
-	} catch {}
-}
-async function localNetworkState() {
-	try { return (await navigator.permissions.query({ name: LOCAL_NETWORK_PERMISSION })).state; } catch { return "unavailable"; }
-}
-// What actually happens to a socket to the local Wisp: a server that is not
-// running refuses at once, and a request the browser is holding back for
-// permission never settles. That difference is the only honest signal we have.
-function wispReachable(ms = 4000, url = localWispUrl()) {
-	return new Promise((res) => {
-		let done = false;
-		let timer;
-		const ws = new WebSocket(url);
-		ws.binaryType = "arraybuffer";
-		const fin = (how) => {
-			if (done) return;
-			done = true;
-			clearTimeout(timer);
-			ws.onopen = ws.onerror = ws.onclose = null;
-			try { ws.close(); } catch {}
-			res(how);
-		};
-		ws.onopen = () => fin("open");
-		ws.onerror = () => fin("error");
-		ws.onclose = () => fin("error");
-		timer = setTimeout(() => fin("held"), ms);
-	});
-}
-// The banner under the header: only for a local Wisp that does not reach.
-function showNetBanner(kind, url = localWispUrl()) {
-	const el = $("net-banner");
-	const cmd = $("net-banner-cmd");
-	// The one-line command is only the answer for the standard port; a custom
-	// URL is the person's own server and we say nothing about how to run it.
-	cmd.classList.toggle("hidden", !(kind === "error" && url.replace(/\/+$/, "") === LOCAL_WISP));
-	$("net-banner-text").textContent = kind === "held"
-		? "Chrome is holding the connection to the Wisp on your machine until you allow local network access."
-		: kind === "denied"
-			? "Local network access is blocked for this site. Allow it from the icon beside the address bar, then reload."
-			: `Nothing answered on ${url}. Is the Wisp command running there? (Firefox and Safari block this outright.)`;
-	$("net-banner-go").classList.toggle("hidden", kind === "denied");
-	el.dataset.kind = kind;
-	el.classList.remove("hidden");
-}
-const hideNetBanner = () => $("net-banner").classList.add("hidden");
-$("net-banner-x").addEventListener("click", hideNetBanner);
-$("net-banner-go").addEventListener("click", async () => {
-	// This click is the gesture: the browser only asks about a local-network
-	// request raised inside one. Wait long enough for the person to answer.
-	const go = $("net-banner-go");
-	go.disabled = true;
-	go.textContent = "Allow in Chrome…";
-	const url = localWispUrl();
-	const how = await wispReachable(12000, url);
-	go.disabled = false;
-	go.textContent = "Allow & retry";
-	if (how === "open") { location.reload(); return; }
-	showNetBanner(how, url);
 });
 
 // ---- guest helpers -------------------------------------------------------
@@ -615,9 +788,13 @@ async function exists(path) {
 }
 
 async function setupGuest() {
-	// bash, git, curl and kelir are baked into the image; only the per-user
-	// config lives on the data disk.
-	const ver = await sh("mkdir -p ~/.config/kelir && { [ -f ~/.config/kelir/config.toml ] || cat > ~/.config/kelir/config.toml <<'EOF'\n" + CONFIG_TOML + "EOF\n}; kelir --version");
+	// bash, git, curl, python3 and kelir are baked into the image; only the
+	// per-user config lives on the data disk.
+	// The image also carries kelir's base prompt (its own prompt.md plus the
+	// guest's runtime facts) at ~/.config/kelir/prompt.md. A disk made from an
+	// older image has none, so seed it from /etc/skel; an agent edit to a prompt
+	// already on the disk is left alone.
+	const ver = await sh("mkdir -p ~/.config/kelir && { [ -f ~/.config/kelir/config.toml ] || cat > ~/.config/kelir/config.toml <<'EOF'\n" + CONFIG_TOML + "EOF\n}; [ -f ~/.config/kelir/prompt.md ] || cp /etc/skel/.config/kelir/prompt.md ~/.config/kelir/prompt.md 2>/dev/null; kelir --version");
 	if (ver.code !== 0) throw new Error("kelir is not in the image: " + ver.out);
 	const kelirVer = ver.out.split("\n").pop().trim();
 	bootLog("Agent ready · " + kelirVer);
@@ -649,23 +826,26 @@ async function runTurn(text) {
 	syncTyping();
 
 	const model = modelEl.value || cfg.defaultModel;
-	saveSettings({ model });
+	if (cfg.provider === "openrouter") saveSettings({ model });
 	let agentBody = null; // the text element of the current step
 	let spokeInTurn = false; // the turn's first agent bubble carries the label
 	let failed = false;
 
-	const env = {
-		OPENROUTER_API_KEY: cfg.key,
-		HOME: EMPTY,
-		// Direct mode: plain HTTP to a routed host, replayed by the page's fetch().
-		...(cfg.net === "fetch" ? { KELIR_BASE_URL: FETCH_BASE_URL } : {}),
-	};
+	const env = cfg.provider === "local"
+		// On-device: kelir talks to the in-page model through the routed host local.llm.
+		? { OPENROUTER_API_KEY: "local", HOME: EMPTY, KELIR_BASE_URL: (await loadLocalLlm()).LOCAL_BASE_URL }
+		: {
+			OPENROUTER_API_KEY: cfg.key,
+			HOME: EMPTY,
+			// Direct mode: plain HTTP to a routed host, replayed by the page's fetch().
+			...(cfg.net === "fetch" ? { KELIR_BASE_URL: FETCH_BASE_URL } : {}),
+		};
 
 	try {
 		const proc = await kernel.spawn(
 			"kelir",
-			["run", "--json", "--name", "browser", "--provider", "openrouter", "--model", model, text],
-			{ pty: false, env, cwd: EMPTY, timeout: 60000 },
+			["run", "--json", "--name", "browser", "--provider", "openrouter", "--model", model, ...(cfg.provider === "local" ? ["--max-steps", "12"] : []), text],
+			{ pty: false, env, cwd: EMPTY, timeout: cfg.provider === "local" ? 900000 : 60000 },
 		);
 		running = proc;
 
@@ -903,20 +1083,81 @@ async function imageSource() {
 // ---- boot ----------------------------------------------------------------
 async function main() {
 	const settings = loadSettings();
-	if (!settings.key) {
+	if (settings.provider !== "local" && !settings.key) {
 		bootEl.classList.add("hidden");
-		setStatus("needs an API key", "err", "needs key");
+		setStatus("choose a model", "err", "setup");
 		openSettings({ required: true });
 		return;
 	}
+	boot(settings);
+}
+
+// A local Wisp reached from an https page is a "local network request", and
+// Chrome's Local Network Access permission gates it. The prompt can only be
+// answered for a request made from a user gesture, which a wisp client that
+// connects on its own never has: the boot then ends with the guest offline and
+// the permission still unasked. So the page checks *after* the kernel is up
+// whether the guest really has a network; if the permission has not been granted
+// yet, it asks for the one click that can grant it, and retries the boot's own
+// connection in place (no reload, which would waste the gesture).
+const LOCAL_NETWORK_PERMISSION = "local-network-access";
+
+// Chrome's prompt is raised by a real request, and needs the click. Opening this
+// socket inside the handler is what asks for the permission.
+function askLocalNetwork(url) {
+	try {
+		const ws = new WebSocket(url);
+		ws.binaryType = "arraybuffer";
+		ws.onerror = () => {};
+		setTimeout(() => { try { ws.close(); } catch {} }, 3000);
+	} catch {}
+}
+
+async function localNetworkState() {
+	try { return (await navigator.permissions.query({ name: LOCAL_NETWORK_PERMISSION })).state; } catch { return "unavailable"; }
+}
+
+async function boot(settings) {
+	const local = settings.provider === "local";
+	let localMod = null;
 	cfg = { ...settings, defaultModel: settings.model || DEFAULT_MODEL, models: [] };
 	const wispUrl = wispUrlFor(settings);
 
-	bootLog("Loading the model list");
-	try {
-		cfg.models = await freeModels();
-	} catch (e) {
-		bootLog("Model list unavailable (" + (e.message || e) + "), using the default");
+	if (local) {
+		localMod = await loadLocalLlm();
+		cfg.defaultModel = localMod.LOCAL_MODEL.id;
+		cfg.models = [{ id: localMod.LOCAL_MODEL.id, name: localMod.LOCAL_MODEL.name }];
+		const line = document.createElement("div");
+		bootLogEl.appendChild(line);
+		line.textContent = "Loading the on-device model";
+		const t = performance.now();
+		try {
+			await localMod.ensureLoaded((p) => {
+				if (p.phase === "download") {
+					const pct = p.total ? Math.floor((100 * p.loaded) / p.total) : 0;
+					line.textContent = `Downloading the on-device model · ${pct}% (${(p.loaded / 1e6).toFixed(0)} of ${(p.total / 1e6).toFixed(0)} MB, one time)`;
+					setStatus(`downloading model ${pct}%`, "", `model ${pct}%`);
+				} else {
+					line.textContent = "Loading the on-device model into memory";
+					setStatus("loading model…", "", "loading");
+				}
+				bootLogEl.scrollTop = bootLogEl.scrollHeight;
+			});
+			line.textContent = `On-device model ready in ${Math.round((performance.now() - t) / 1000)} s`;
+		} catch (e) {
+			line.className = "err";
+			bootEl.classList.add("failed");
+			line.textContent = "On-device model failed: " + (e && e.message ? e.message : e);
+			setStatus("model failed", "err");
+			return;
+		}
+	} else {
+		bootLog("Loading the model list");
+		try {
+			cfg.models = await freeModels();
+		} catch (e) {
+			bootLog("Model list unavailable (" + (e.message || e) + "), using the default");
+		}
 	}
 	modelEl.innerHTML = "";
 	for (const m of cfg.models) {
@@ -933,7 +1174,7 @@ async function main() {
 	}
 	modelEl.value = cfg.defaultModel;
 
-	bootLog(`Starting the kernel · network: ${settings.net === "fetch" ? "direct (fetch)" : settings.net === "local" ? "Wisp on this machine" : wispUrl}`);
+	bootLog(`Starting the kernel · network: ${local ? "on-device model only" : settings.net === "fetch" ? "direct (fetch)" : wispUrl}`);
 	const t0 = performance.now();
 	let distro;
 	try {
@@ -945,7 +1186,7 @@ async function main() {
 	}
 	const common = {
 		distro,
-		memoryMiB: 2048,
+		memoryMiB: local ? GUEST_MIB_LOCAL : 2048,
 		log: (m) => {
 			const s = String(m);
 			if (/error|fail/i.test(s)) bootLog(s, true);
@@ -955,7 +1196,9 @@ async function main() {
 		if (settings.net === "fetch") {
 			// A custom NetBackend is an object, and a worker can only build specs, so
 			// this mode runs the kernel on the page's thread (IndexedDB disk).
-			const backend = fetchBackend({ hosts: FETCH_HOSTS, log: (m) => console.debug(m) });
+			const backend = local
+				? fetchBackend({ hosts: { [localMod.LOCAL_HOST]: `https://${localMod.LOCAL_HOST}` }, fetch: localMod.createLocalFetch(), log: (m) => console.debug(m) })
+				: fetchBackend({ hosts: FETCH_HOSTS, log: (m) => console.debug(m) });
 			kernel = await createKernel({
 				...common,
 				net: new NetStack({ backend }),
@@ -995,25 +1238,45 @@ async function main() {
 	// Don't pop the on-screen keyboard on touch devices; the user taps the box.
 	if (window.matchMedia("(hover: hover)").matches) promptEl.focus();
 	window.__kelir = { kernel, runTurn, cfg, get busy() { return busy; } };
-	await checkLocalWisp(settings);
+	await ensureGuestNetwork(settings);
 }
 
-// A local Wisp on a public https page is the one mode that can boot into a
-// guest with no network and no visible reason: the request waits for a
-// permission Chrome will not ask for on its own. Look once the kernel is up and
-// say which of the two it is; the banner's button supplies the click.
-async function checkLocalWisp(settings) {
-	// Only a Wisp on this machine can be blocked by the browser, and only from a
-	// page that is not already trusted (see the note above askLocalNetwork).
-	const url = wispUrlFor(settings);
-	if (!isLocalWisp(url) || !window.isSecureContext) return;
-	const how = await wispReachable(4000, url);
-	if (how === "open") return;
-	setStatus("no network", "err", "offline");
-	showNetBanner(how === "held" && (await localNetworkState()) === "denied" ? "denied" : how, url);
+// The boot for a local Wisp may have ended with the guest offline because the
+// browser never asked for local network access: that request only becomes
+// answerable from a click (see the note above main). Check the guest rather than
+// the socket: a Wisp server that is not running at all looks the same over the
+// wire, but it is the person's own problem and does not deserve a permission
+// dialog. A host under TEST-NET-2 is always routable in unkernel, so a connect()
+// to one only ever fails when the browser blocked it.
+const NET_PROBE_HOST = "198.51.100.1";
+async function guestNetworkBackend() {
+	if (!kernel?.vsock) return null;
+	try {
+		const link = await kernel.vsock.connect?.({ host: NET_PROBE_HOST, port: 80 });
+		link?.close?.();
+		return null;
+	} catch (e) {
+		return String(e?.message || e);
+	}
+}
+function localWispOnPublicPage(settings) {
+	return settings.net === "custom" && isLocalWisp(settings.wisp) &&
+		window.isSecureContext && location.protocol === "https:";
+}
+async function ensureGuestNetwork(settings) {
+	if (!localWispOnPublicPage(settings) || !kernel) return;
+	if (await localNetworkState() === "granted") return;
+	if (!(await guestNetworkBackend())) return; // the browser let it through already
+	setStatus("allow local network", "err", "allow local net");
+	openSettings({ localNetwork: true });
 }
 
 // Render hooks for the UI tests and design review (no model needed).
 window.__kelirUi = { addMessage, addCall, updateCall, settleCall, addNote, clearEmpty, flow, resetFlow: () => { turnFlow = null; } };
 
-main();
+// A returning ?code= (or ?error=) is finished before anything boots: on success
+// the key is saved and the page reloads clean; on failure the dialog shows why.
+finishConnect().then((handled) => {
+	if (!handled) main();
+});
+window.__kelirOauth = { pkceChallenge, connectStart, exchangeCode, describeKey, finishConnect, OR };
