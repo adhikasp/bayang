@@ -728,3 +728,24 @@ body.drawer-open .drawer-scrim { opacity: 1; pointer-events: auto; }
 .convo:hover .convo-del, .convo.active .convo-del { opacity: 1; }
 .convo-del .icon { width: 14px; height: 14px; }
 body:not(.ready) #menu-btn, body.view-settings #menu-btn { display: none; }
+
+/* ---------- PWA: dictation, file drops, view transitions ---------- */
+.tools .mic { width: 32px; height: 32px; flex: 0 0 auto; }
+.tools .mic .icon { width: 17px; height: 17px; }
+.tools .mic.rec {
+	color: var(--err);
+	background: var(--err-soft);
+	border-color: color-mix(in srgb, var(--err) 35%, transparent);
+	animation: mic-pulse 1.6s ease-in-out infinite;
+}
+@keyframes mic-pulse { 50% { box-shadow: 0 0 0 4px var(--err-soft); } }
+.box.dropping { border-color: var(--accent-line); box-shadow: var(--shadow), 0 0 0 3px var(--accent-soft); }
+.file-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+body:not(.view-settings) #log { view-transition-name: chat; }
+::view-transition-old(chat) { animation: vt-out .16s ease both; }
+::view-transition-new(chat) { animation: vt-in .22s ease both; }
+@keyframes vt-out { to { opacity: 0; transform: translateY(4px); } }
+@keyframes vt-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .tools .mic.rec { animation: none; } }
+.dz { flex-wrap: wrap; }
+.dz .btn { white-space: nowrap; flex: 0 0 auto; }

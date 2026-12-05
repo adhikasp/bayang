@@ -663,6 +663,7 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	$("set-wisp").disabled = s.net !== "custom";
 	paintWispHelp();
 	paintMachines();
+	paintStorage();
 	// A required first run and the local-network grant are both a dead end only
 	// through the button: no Cancel, no disk reset, no Escape (see below).
 	$("set-cancel").classList.toggle("hidden", required || localNetwork);
@@ -1563,6 +1564,9 @@ async function runTurn(text) {
 			...(cfg.net === "fetch" ? { KELIR_BASE_URL: FETCH_BASE_URL } : {}),
 		};
 
+	// The spawn is the long part (a 56 s on-device prefill is normal): hold the
+	// screen awake from here until the finally below releases it.
+	wakeStart();
 	try {
 		const proc = await kernel.spawn(
 			"kelir",
@@ -1615,6 +1619,11 @@ async function runTurn(text) {
 		promptEl.disabled = false;
 		stopEl.classList.add("hidden");
 		setStatus(renderer.failed ? "last turn failed" : "ready", renderer.failed ? "err" : "ok");
+		wakeStop();
+		if (document.hidden) {
+			setBadge(unread + 1);
+			notifyTurn(!renderer.failed);
+		}
 		if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
 	}
 }
@@ -1623,6 +1632,9 @@ async function runTurn(text) {
 function submit() {
 	const text = promptEl.value.trim();
 	if (!text || busy || !kernel) return;
+	// Both are asked from this click (the gesture browsers want), once.
+	askNotify();
+	autoPersist();
 	promptEl.value = "";
 	promptEl.style.height = "auto";
 	runTurn(text);
@@ -1821,11 +1833,13 @@ async function switchConvo(id) {
 	dropIfUnused(convos.active);
 	convos.active = id;
 	saveConvos();
-	await replayConvo(id);
-	paintConvos();
+	await transitioned(async () => {
+		await replayConvo(id);
+		paintConvos();
+	});
 	if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
 }
-function newConvo() {
+async function newConvo() {
 	if (busy || !kernel) return;
 	setDrawer(false);
 	const cur = convoById(convos.active);
@@ -1834,8 +1848,10 @@ function newConvo() {
 	convos.list.unshift(c);
 	convos.active = c.id;
 	saveConvos();
-	resetLog();
-	paintConvos();
+	await transitioned(() => {
+		resetLog();
+		paintConvos();
+	});
 	if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
 }
 async function deleteConvo(id) {
@@ -1982,6 +1998,374 @@ async function imageSource() {
 	bootLog(`Guest image ready · ${(got / 1e6).toFixed(1)} MB`);
 	return URL.createObjectURL(new Blob(parts));
 }
+
+// ---- PWA: install, share target, wake lock, notifications, badges ----------
+// The page installs as an app and can receive a share on Android (manifest
+// share_target → sw.js → IndexedDB → a draft here after boot). A long turn keeps
+// the screen awake; a turn that finishes while the tab is hidden pings you and
+// puts a count on the icon. Every piece is optional and fails quietly: without
+// a service worker or the API, the page works exactly as before.
+const SHARE_DB = "bayang-share";
+const SHARE_STORE = "drafts";
+
+function shareDb() {
+	return new Promise((resolve, reject) => {
+		const r = indexedDB.open(SHARE_DB, 1);
+		r.onupgradeneeded = () => {
+			if (!r.result.objectStoreNames.contains(SHARE_STORE)) r.result.createObjectStore(SHARE_STORE, { keyPath: "id" });
+		};
+		r.onsuccess = () => resolve(r.result);
+		r.onerror = () => reject(r.error);
+	});
+}
+
+async function shareTake(id) {
+	try {
+		const db = await shareDb();
+		const draft = await new Promise((resolve, reject) => {
+			const tx = db.transaction(SHARE_STORE, "readwrite");
+			const st = tx.objectStore(SHARE_STORE);
+			const g = st.get(id);
+			g.onsuccess = () => { const v = g.result; st.delete(id); resolve(v || null); };
+			g.onerror = () => reject(g.error);
+		});
+		db.close();
+		return draft || null;
+	} catch {
+		return null;
+	}
+}
+
+/** A share that came in while the app was closed becomes the next message. */
+async function consumeShareDraft() {
+	const url = new URL(location.href);
+	const id = url.searchParams.get("share");
+	if (!id) return;
+	url.searchParams.delete("share");
+	history.replaceState(null, "", url.pathname + url.search + url.hash);
+	const draft = await shareTake(id);
+	if (!draft) { toast("That share is gone — share it again"); return; }
+	const lines = [draft.title, draft.text, draft.url].map((s) => String(s || "").trim()).filter(Boolean);
+	let text = lines.join("\n");
+	for (const f of draft.files || []) {
+		const blob = f?.blob || f;
+		if (!blob || typeof blob.arrayBuffer !== "function") continue;
+		try {
+			const path = await putGuestFile(f.name, new Uint8Array(await blob.arrayBuffer()));
+			text += (text ? "\n" : "") + `[attached: ${path}]`;
+		} catch (e) {
+			toast("Could not save the shared file: " + (e.message || e));
+		}
+	}
+	if (!text) return;
+	promptEl.value = text;
+	promptEl.dispatchEvent(new Event("input"));
+	promptEl.focus();
+	toast("Shared into bayang");
+}
+
+// ---- files into the guest --------------------------------------------------
+// `kernel.exec` takes stdin bytes, so a paste, a drop or a share can land in
+// the guest's home without any host file system. Names get four hex characters
+// so two pasted screenshots do not overwrite each other.
+async function putGuestFile(name, bytes) {
+	if (!kernel) throw new Error("the machine is not running yet");
+	const clean = String(name || "file").replace(/[^\w.\- ]+/g, "_").replace(/^\.+/, "").trim().slice(0, 80) || "file";
+	const ext = (clean.match(/\.[A-Za-z0-9]{1,8}$/) || [""])[0];
+	const base = ext ? clean.slice(0, -ext.length) : clean;
+	const unique = `${base}-${crypto.randomUUID().slice(0, 4)}${ext}`;
+	const r = await kernel.exec("sh", ["-lc", 'mkdir -p "$HOME/uploads" && cat > "$HOME/uploads/$BAYANG_FILE"'], {
+		input: bytes,
+		env: { HOME: EMPTY, BAYANG_FILE: unique },
+		timeout: 180000,
+		maxBuffer: 1 << 20,
+	});
+	if (r.exitCode !== 0) throw new Error(String(r.stderr || "could not write the file").trim().slice(0, 160));
+	return `${EMPTY}/uploads/${unique}`;
+}
+
+async function attachFiles(list) {
+	const files = Array.from(list || []).filter((f) => f && f.size);
+	if (!files.length) return;
+	if (!kernel || busy) { toast("Wait for the machine to be ready"); return; }
+	let added = 0;
+	for (const f of files) {
+		if (f.size > 25 * 1024 * 1024) { toast(`${f.name || "That file"} is over 25 MB`); continue; }
+		try {
+			const path = await putGuestFile(f.name, new Uint8Array(await f.arrayBuffer()));
+			promptEl.value = (promptEl.value.trimEnd() ? promptEl.value.trimEnd() + "\n" : "") + `[attached: ${path}]`;
+			added++;
+		} catch (e) {
+			toast("Could not attach " + (f.name || "the file") + ": " + (e.message || e));
+		}
+	}
+	if (added) {
+		promptEl.dispatchEvent(new Event("input"));
+		toast(`${added} file${added === 1 ? "" : "s"} saved in the machine`);
+		promptEl.focus();
+	}
+}
+
+// ---- wake lock -------------------------------------------------------------
+// A turn can take a minute (on-device prefill), longer than a phone's screen
+// timeout. The lock is released at the end and re-taken when the tab returns.
+let wakeLock = null;
+let wakeWanted = false;
+async function wakeAcquire() {
+	if (!wakeWanted || wakeLock || !navigator.wakeLock) return;
+	try {
+		wakeLock = await navigator.wakeLock.request("screen");
+		wakeLock.addEventListener("release", () => { wakeLock = null; });
+	} catch {}
+}
+function wakeStart() { wakeWanted = true; wakeAcquire(); }
+function wakeStop() {
+	wakeWanted = false;
+	try { wakeLock?.release?.(); } catch {}
+	wakeLock = null;
+}
+
+// ---- notifications and the app badge ---------------------------------------
+let unread = 0;
+function setBadge(n) {
+	unread = Math.max(0, n | 0);
+	try {
+		if (unread) navigator.setAppBadge?.(unread);
+		else navigator.clearAppBadge?.();
+	} catch {}
+}
+function clearBadge() { if (unread) setBadge(0); }
+async function askNotify() {
+	if (!("Notification" in window) || Notification.permission !== "default" || !window.isSecureContext) return;
+	try { await Notification.requestPermission(); } catch {}
+}
+async function notifyTurn(ok) {
+	if (!("Notification" in window) || Notification.permission !== "granted") return;
+	const c = convoById(convos.active);
+	const body = (ok ? "Turn finished" : "Turn failed") + (c?.title ? " · " + c.title : "");
+	try {
+		const reg = await navigator.serviceWorker?.ready;
+		if (reg?.showNotification) {
+			await reg.showNotification("bayang", {
+				body,
+				tag: "bayang-turn",
+				icon: "./icons/icon-192.png",
+				badge: "./icons/icon-192.png",
+				data: { url: "./" },
+			});
+			return;
+		}
+	} catch {}
+	try { new Notification("bayang", { body, tag: "bayang-turn" }); } catch {}
+}
+document.addEventListener("visibilitychange", () => {
+	if (document.visibilityState !== "visible") return;
+	clearBadge();
+	wakeAcquire();
+});
+
+// ---- storage: durable disks, use, export/import ----------------------------
+const fmtBytes = (n) => {
+	if (n == null || !Number.isFinite(Number(n))) return "?";
+	const u = ["B", "KB", "MB", "GB", "TB"];
+	let v = Number(n), i = 0;
+	while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+	return `${v >= 10 || i < 2 ? Math.round(v) : v.toFixed(1)} ${u[i]}`;
+};
+async function paintStorage() {
+	const line = $("storage-line"), note = $("storage-note"), btn = $("storage-persist");
+	if (!line) return;
+	let est = null, persisted = false;
+	try { est = await navigator.storage?.estimate?.(); } catch {}
+	try { persisted = !!(await navigator.storage?.persisted?.()); } catch {}
+	line.textContent = est?.usage != null
+		? `${fmtBytes(est.usage)} of ${fmtBytes(est.quota)} used`
+		: "Storage usage is not available in this browser";
+	if (persisted) {
+		btn.classList.add("hidden");
+		note.textContent = "This browser will keep bayang's data: disks and chat indexes are exempt from eviction under storage pressure.";
+	} else {
+		btn.classList.remove("hidden");
+		note.textContent = "Without this, the browser can evict a machine's disk (and its chats) when the device runs low on space.";
+	}
+}
+async function keepStorage() {
+	let ok = false;
+	try { ok = await navigator.storage?.persist?.(); } catch {}
+	toast(ok ? "This browser will keep your machines" : "The browser did not grant it — it may still keep them, but can evict them");
+	paintStorage();
+}
+let persistTried = false;
+function autoPersist() {
+	if (persistTried) return;
+	persistTried = true;
+	try { navigator.storage?.persist?.().catch(() => {}); } catch {}
+}
+function downloadBlob(blob, filename) {
+	const a = document.createElement("a");
+	a.href = URL.createObjectURL(blob);
+	a.download = filename;
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+	setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+async function exportHome() {
+	if (!kernel || busy) { toast("Wait for the current turn to finish"); return; }
+	try {
+		await kernel.sync({ timeout: 15000 }).catch(() => {});
+		const r = await kernel.exec("sh", ["-lc", "cd /home/user && tar czf - . 2>/dev/null"], {
+			encoding: "buffer",
+			maxBuffer: 256 * 1024 * 1024,
+			timeout: 180000,
+		});
+		if (r.exitCode !== 0 || !r.stdout || !r.stdout.length) throw new Error("tar produced nothing");
+		const m = activeMachine();
+		const slug = String(m?.name || "machine").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "machine";
+		const now = new Date();
+		const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+		downloadBlob(new Blob([r.stdout], { type: "application/gzip" }), `bayang-${slug}-home-${day}.tar.gz`);
+		toast(`Exported ${fmtBytes(r.stdout.length)}`);
+	} catch (e) {
+		toast("Export failed: " + (e.message || e));
+	}
+}
+async function importHome(file) {
+	if (!kernel || busy) { toast("Wait for the current turn to finish"); return; }
+	if (!file) return;
+	if (file.size > 32 * 1024 * 1024) { toast("Over 32 MB: import is meant for a home export"); return; }
+	const bytes = new Uint8Array(await file.arrayBuffer());
+	if (bytes.length < 20 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) { toast("That is not a .tar.gz from bayang"); return; }
+	if (!confirm(`Import this archive into “${activeMachine()?.name || "this machine"}”? Files with the same names are overwritten.`)) return;
+	try {
+		const w = await kernel.exec("sh", ["-lc", "cat > /tmp/bayang-home.tar.gz"], { input: bytes, timeout: 180000 });
+		if (w.exitCode !== 0) throw new Error("could not upload the archive");
+		const x = await kernel.exec("sh", ["-lc", "mkdir -p /home/user && tar xzf /tmp/bayang-home.tar.gz -C /home/user && rm -f /tmp/bayang-home.tar.gz"], { timeout: 180000 });
+		if (x.exitCode !== 0) throw new Error(String(x.stderr || "tar failed").trim().slice(0, 160));
+		await kernel.sync({ timeout: 15000 }).catch(() => {});
+		toast("Home imported — reloading");
+		setTimeout(() => location.reload(), 600);
+	} catch (e) {
+		toast("Import failed: " + (e.message || e));
+	}
+}
+
+// ---- dictation (Web Speech) ------------------------------------------------
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognizer = null;
+let listening = false;
+function voiceStop() {
+	listening = false;
+	try { recognizer?.stop(); } catch {}
+	$("mic")?.classList.remove("rec");
+	$("mic")?.setAttribute("aria-pressed", "false");
+}
+function makeRecognizer() {
+	const r = new SpeechRec();
+	r.lang = navigator.language || "en-US";
+	r.interimResults = false;
+	r.continuous = true;
+	r.onresult = (ev) => {
+		let said = "";
+		for (let i = ev.resultIndex; i < ev.results.length; i++) if (ev.results[i].isFinal) said += ev.results[i][0].transcript;
+		said = said.trim();
+		if (!said) return;
+		promptEl.value = (promptEl.value.trimEnd() ? promptEl.value.trimEnd() + " " : "") + said;
+		promptEl.dispatchEvent(new Event("input"));
+	};
+	r.onerror = (ev) => {
+		if (ev.error === "no-speech" || ev.error === "aborted") return;
+		toast("Dictation: " + ev.error);
+		voiceStop();
+	};
+	r.onend = () => {
+		if (listening) { try { r.start(); } catch {} return; }
+		$("mic")?.classList.remove("rec");
+		$("mic")?.setAttribute("aria-pressed", "false");
+	};
+	return r;
+}
+function voiceToggle() {
+	if (!SpeechRec || !kernel) return;
+	if (listening) { voiceStop(); return; }
+	listening = true;
+	recognizer ||= makeRecognizer();
+	try {
+		recognizer.start();
+		$("mic").classList.add("rec");
+		$("mic").setAttribute("aria-pressed", "true");
+	} catch (e) {
+		listening = false;
+		toast("Dictation could not start: " + (e.message || e));
+	}
+}
+
+// ---- view transitions ------------------------------------------------------
+// A conversation switch used to blank the transcript and repaint; the browser
+// can cross-fade the two states instead. Skipped for reduced motion, and only
+// where the API exists.
+let transitions = 0;
+async function transitioned(fn) {
+	if (!document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return fn();
+	transitions++;
+	try {
+		const t = document.startViewTransition(fn);
+		await t.finished;
+	} catch {
+		// the callback already ran; a rejected animation is cosmetic
+	}
+}
+
+// ---- wiring ----------------------------------------------------------------
+if (SpeechRec) $("mic")?.classList.remove("hidden");
+$("mic")?.addEventListener("click", voiceToggle);
+promptEl.addEventListener("paste", (e) => {
+	const files = Array.from(e.clipboardData?.files || []);
+	if (!files.length) return;
+	e.preventDefault();
+	attachFiles(files);
+});
+const dropBox = document.querySelector(".box");
+if (dropBox) {
+	dropBox.addEventListener("dragover", (e) => {
+		if (!Array.from(e.dataTransfer?.types || []).includes("Files")) return;
+		e.preventDefault();
+		dropBox.classList.add("dropping");
+	});
+	dropBox.addEventListener("dragleave", (e) => {
+		if (e.relatedTarget && dropBox.contains(e.relatedTarget)) return;
+		dropBox.classList.remove("dropping");
+	});
+	dropBox.addEventListener("drop", (e) => {
+		dropBox.classList.remove("dropping");
+		const files = e.dataTransfer?.files;
+		if (!files?.length) return;
+		e.preventDefault();
+		attachFiles(files);
+	});
+}
+$("storage-persist")?.addEventListener("click", keepStorage);
+$("home-export")?.addEventListener("click", exportHome);
+$("home-import")?.addEventListener("click", () => $("home-import-file")?.click());
+$("home-import-file")?.addEventListener("change", async (e) => {
+	const f = e.target.files?.[0];
+	e.target.value = "";
+	await importHome(f);
+});
+
+// For the tests: the same switches the UI uses, without needing a model turn.
+window.__kelirPwa = {
+	putGuestFile,
+	attachFiles,
+	exportHome,
+	importHome,
+	paintStorage,
+	keepStorage,
+	consumeShareDraft,
+	notifyTurn,
+	transitioned,
+	state: () => ({ wakeWanted, wakeHeld: !!wakeLock, listening, unread, transitions }),
+};
 
 // ---- boot ----------------------------------------------------------------
 async function main() {
@@ -2190,6 +2574,7 @@ async function boot(settings) {
 	window.__kelir = { kernel, runTurn, cfg, get busy() { return busy; }, get convos() { return convos; }, newConvo, switchConvo, deleteConvo, machines: () => machines.map((m) => ({ ...m })), activeMachine: () => ({ ...activeMachine() }), switchMachine, createMachine, deleteMachine, resetMachineDisk, machineInUse };
 	await replayConvo(convos.active);
 	paintConvos();
+	await consumeShareDraft();
 	await ensureGuestNetwork(settings);
 }
 

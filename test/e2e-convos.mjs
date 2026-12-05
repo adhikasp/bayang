@@ -38,6 +38,7 @@ await page.click("#menu-btn");
 await page.waitForTimeout(400);
 await page.screenshot({ path: `${SHOTS}/convos-drawer.png` });
 await page.click("#new-chat");
+await page.waitForFunction(() => document.querySelector("#empty") && !/ALPHA/.test(document.querySelector("#log").innerText), { timeout: 5000 });
 check("new chat empties the log", !/ALPHA/.test(await log()) && (await page.locator("#empty").count()) === 1);
 await turn("Reply with exactly the word BRAVO and nothing else. Do not use tools.");
 check("B answered", /BRAVO/i.test(await log()) && !/ALPHA/.test(await log()));
