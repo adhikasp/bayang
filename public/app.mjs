@@ -79,7 +79,6 @@ function loadSettings() {
 	return {
 		key: s.key || "",
 		goAuth: s.goAuth && s.goAuth.access ? s.goAuth : null, // { access, refresh, expires } from the sign-in
-		goPending: s.goPending && s.goPending.code ? s.goPending : null, // a code waiting to be exchanged at boot
 		provider,
 		net: provider !== "local" && s.net === "custom" ? "custom" : "fetch",
 		wisp: s.wisp || "",
@@ -270,23 +269,21 @@ $("or-paste-go").addEventListener("click", async () => {
 	}
 });
 
-// ---- OpenCode sign-in (OAuth code + PKCE, loopback redirect) -----------
-// opencode's own client (client_id is its metadata URL) only lists loopback
-// redirect URIs, and the token endpoint answers CORS for opencode.ai alone, so
-// a page on another origin cannot finish the flow by itself. Two workarounds:
-// the redirect lands on a dead 127.0.0.1 page whose address the person pastes
-// back, and the code/refresh exchange runs as `curl` inside the guest, which
-// reaches opencode.ai through the Wisp proxy (no CORS there). Endpoints are
-// from https://opencode.ai/console/.well-known/oauth-authorization-server.
+// ---- OpenCode sign-in (OAuth device flow) --------------------------------
+// This is how opencode itself signs in (credential methodID "device"): ask the
+// console for a short code, the person approves it on opencode.ai, and the app
+// polls until a token comes back. No redirect and no loopback needed. The
+// console's endpoints only answer CORS for opencode.ai, so every request here
+// runs as `curl` in the guest, which reaches opencode.ai through the Wisp.
+// Endpoints: https://opencode.ai/console/auth/device/{code,token}
 const GOA = {
-	authorize: "https://opencode.ai/console/oauth/authorize",
-	token: "https://opencode.ai/console/auth/oauth/token",
+	origin: "https://opencode.ai",
+	code: "https://opencode.ai/console/auth/device/code",
+	token: "https://opencode.ai/console/auth/device/token",
 	client: "https://opencode.ai/oauth/opencode/client.json",
-	redirect: "http://127.0.0.1:19284/callback",
-	stateKey: "bayang.go.state",
-	verifierKey: "bayang.go.verifier",
+	grant: "urn:ietf:params:oauth:grant-type:device_code",
 };
-let goForm = { auth: null, pending: null, cleared: false }; // the form's view of the credential
+let goForm = { auth: null }; // the form's view of the credential
 
 function goStatus(text, cls = "") {
 	const el = $("go-status");
@@ -294,104 +291,90 @@ function goStatus(text, cls = "") {
 	el.textContent = text;
 	el.className = "or-status" + (cls ? " " + cls : "");
 }
-function paintGo(replacing = false) {
-	const has = !!(goForm.auth || goForm.pending);
-	$("go-connected").classList.toggle("hidden", !has || replacing);
-	$("go-setup").classList.toggle("hidden", has && !replacing);
-	$("go-keep-wrap").classList.toggle("hidden", !(has && replacing));
-	if (!has) { goStatus(""); return; }
-	if (replacing) return;
-	if (goForm.pending) goStatus("Address accepted. Press Save to finish signing in.", "ok");
-	else if (goForm.auth) goStatus("Signed in with OpenCode · renews itself" + (goForm.auth.expires ? ` · current token until ${new Date(goForm.auth.expires).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""), "ok");
+function paintGo() {
+	const has = !!goForm.auth;
+	$("go-connected").classList.toggle("hidden", !has);
+	$("go-setup").classList.toggle("hidden", has);
+	if (has) goStatus("Signed in with OpenCode · renews itself" + (goForm.auth.expires ? ` · current token until ${new Date(goForm.auth.expires).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""), "ok");
+	else goStatus("");
 }
-async function goStart() {
-	const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
-	const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
-	sessionStorage.setItem(GOA.verifierKey, verifier);
-	sessionStorage.setItem(GOA.stateKey, state);
-	const q = new URLSearchParams({
-		response_type: "code", client_id: GOA.client, redirect_uri: GOA.redirect,
-		code_challenge: await pkceChallenge(verifier), code_challenge_method: "S256", state,
-	});
-	window.open(GOA.authorize + "?" + q, "_blank", "noopener");
-	$("go-paste-row").classList.remove("hidden");
-	$("go-paste").focus();
-}
-/** The pasted address of the dead 127.0.0.1 page -> a pending code, or a thrown sentence. */
-function goAccept(text) {
-	let u;
-	try { u = new URL(String(text).trim()); } catch { throw new Error("That is not an address. Copy the whole address of the 127.0.0.1 page."); }
-	const err = u.searchParams.get("error");
-	if (err) throw new Error(`OpenCode said: ${u.searchParams.get("error_description") || err}`);
-	const code = u.searchParams.get("code");
-	if (!code) throw new Error("There is no code in that address. Copy it after approving the sign-in.");
-	const verifier = sessionStorage.getItem(GOA.verifierKey);
-	if (!verifier) throw new Error("This tab has no sign-in in progress. Press Sign in again.");
-	if (u.searchParams.get("state") !== sessionStorage.getItem(GOA.stateKey)) throw new Error("That address belongs to another sign-in attempt. Press Sign in again.");
-	sessionStorage.removeItem(GOA.verifierKey);
-	sessionStorage.removeItem(GOA.stateKey);
-	return { code, verifier, redirect: GOA.redirect, at: Date.now() };
-}
-/** One token request, run as curl in the guest. Returns the token fields or throws a sentence. */
-async function goTokenRequest(fields) {
+$("go-disconnect").addEventListener("click", () => {
+	goForm = { auth: null };
+	paintGo();
+	toast("Signed out of this form. Save to apply.");
+});
+
+/** One form POST, run as curl in the guest. Returns { status, json }. */
+async function goPost(url, fields) {
 	const body = new URLSearchParams({ ...fields, client_id: GOA.client }).toString();
 	const r = await sh(
-		`curl -sS -m 40 -X POST "$GO_TOKEN" -H 'content-type: application/x-www-form-urlencoded' --data "$GO_BODY" -w '\n@@%{http_code}'`,
-		{ env: { GO_TOKEN: GOA.token, GO_BODY: body } },
+		`curl -sS -m 40 -X POST "$GO_URL" -H 'content-type: application/x-www-form-urlencoded' --data "$GO_BODY" -w '\n@@%{http_code}'`,
+		{ env: { GO_URL: url, GO_BODY: body } },
 	);
 	const m = /^([\s\S]*?)\n@@(\d+)/.exec(r.out);
 	if (!m) throw new Error("Could not reach opencode.ai from the guest: " + r.out.slice(0, 160));
-	let j = {};
-	try { j = JSON.parse(m[1]); } catch {}
-	if (m[2] !== "200" || !j.access_token) {
-		const why = j.error_description || j.error || `HTTP ${m[2]}`;
-		const e = new Error(`OpenCode refused the sign-in: ${why}`);
-		e.code = j.error;
-		throw e;
-	}
-	return {
-		access: j.access_token,
-		refresh: j.refresh_token || fields.refresh_token || "",
-		expires: j.expires_in ? Date.now() + Number(j.expires_in) * 1000 : 0,
-	};
+	let json = {};
+	try { json = JSON.parse(m[1]); } catch {}
+	return { status: Number(m[2]), json };
 }
-async function goFinishSignIn(pending) {
-	const auth = await goTokenRequest({ grant_type: "authorization_code", code: pending.code, code_verifier: pending.verifier, redirect_uri: pending.redirect });
-	saveSettings({ goAuth: auth, goPending: null });
-	return auth;
+const goTokens = (j, prevRefresh = "") => ({
+	access: j.access_token,
+	refresh: j.refresh_token || prevRefresh,
+	expires: j.expires_in ? Date.now() + Number(j.expires_in) * 1000 : 0,
+});
+/** Show a code, wait for the approval. Resolves with the tokens; throws a sentence. */
+async function goSignIn() {
+	const d = await goPost(GOA.code, {});
+	if (d.status !== 200 || !d.json.device_code) throw new Error("OpenCode did not give a sign-in code: " + (d.json.error_description || d.json.error || `HTTP ${d.status}`));
+	const dc = d.json;
+	const panel = $("go-device");
+	$("go-code").textContent = dc.user_code;
+	$("go-open").href = GOA.origin + (dc.verification_uri_complete || dc.verification_uri);
+	$("go-wait").textContent = "Waiting for your approval…";
+	panel.classList.remove("hidden");
+	bootEl.classList.add("device");
+	setStatus("approve sign-in", "", "approve");
+	let cancelled = false;
+	const cancel = () => { cancelled = true; };
+	$("go-cancel").addEventListener("click", cancel, { once: true });
+	const deadline = Date.now() + (Number(dc.expires_in) || 600) * 1000;
+	let interval = Math.max(2, Number(dc.interval) || 5);
+	try {
+		while (!cancelled && Date.now() < deadline) {
+			await new Promise((r) => setTimeout(r, interval * 1000));
+			if (cancelled) break;
+			const t = await goPost(GOA.token, { grant_type: GOA.grant, device_code: dc.device_code });
+			if (t.status === 200 && t.json.access_token) return goTokens(t.json);
+			const err = t.json.error;
+			if (err === "authorization_pending") continue;
+			if (err === "slow_down") { interval += 5; continue; }
+			if (err === "access_denied") throw new Error("The sign-in was denied on opencode.ai.");
+			if (err === "expired_token") break;
+			throw new Error("OpenCode refused the sign-in: " + (t.json.error_description || err || `HTTP ${t.status}`));
+		}
+		throw new Error(cancelled ? "Sign-in cancelled." : "The code expired before it was approved. Save again to get a new one.");
+	} finally {
+		panel.classList.add("hidden");
+		bootEl.classList.remove("device");
+	}
 }
 /** The key for this turn; refreshes a token that is close to its end. */
 async function goCurrentKey() {
-	if (!cfg.goAuth) throw new Error("Not signed in to OpenCode. Open Settings and sign in.");
+	if (!cfg.goAuth) throw new Error("Not signed in to OpenCode. Open Settings and save to sign in.");
 	if (cfg.goAuth.expires && cfg.goAuth.expires - Date.now() < 5 * 60 * 1000) {
-		try {
-			const fresh = await goTokenRequest({ grant_type: "refresh_token", refresh_token: cfg.goAuth.refresh });
-			cfg.goAuth = fresh;
-			saveSettings({ goAuth: fresh });
-		} catch (e) {
-			if (e.code === "invalid_grant") throw new Error("Your OpenCode sign-in has expired. Open Settings and sign in again.");
-			throw e;
+		const t = await goPost(GOA.token, { grant_type: "refresh_token", refresh_token: cfg.goAuth.refresh });
+		if (t.status === 200 && t.json.access_token) {
+			cfg.goAuth = goTokens(t.json, cfg.goAuth.refresh);
+			saveSettings({ goAuth: cfg.goAuth });
+		} else if (t.json.error === "invalid_grant") {
+			saveSettings({ goAuth: null });
+			throw new Error("Your OpenCode sign-in has expired. Open Settings and save to sign in again.");
+		} else {
+			throw new Error("Could not renew the OpenCode token: " + (t.json.error_description || t.json.error || `HTTP ${t.status}`));
 		}
 	}
 	return cfg.goAuth.access;
 }
-$("go-connect").addEventListener("click", () => { goStatus(""); goStart().catch((e) => goStatus("Could not start: " + (e.message || e), "bad")); });
-$("go-paste-go").addEventListener("click", () => {
-	try {
-		goForm.pending = goAccept($("go-paste").value);
-		goForm.cleared = false;
-		$("go-paste").value = "";
-		$("go-paste-row").classList.add("hidden");
-		paintGo(false);
-	} catch (e) { goStatus(e.message || String(e), "bad"); }
-});
-$("go-replace").addEventListener("click", () => { goStatus(""); paintGo(true); });
-$("go-keep").addEventListener("click", () => paintGo(false));
-$("go-disconnect").addEventListener("click", () => {
-	goForm = { auth: null, pending: null, cleared: true };
-	paintGo(false);
-	toast("Signed out of this form. Save to apply.");
-});
 
 function saveSettings(patch) {
 	localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...loadSettings(), ...patch }));
@@ -491,9 +474,8 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	for (const r of settingsEl.querySelectorAll('input[name="src"]')) r.checked = r.value === s.provider;
 	paintSource();
 	$("set-key").value = s.key;
-	goForm = { auth: s.goAuth, pending: s.goPending, cleared: false };
-	$("go-paste-row").classList.add("hidden");
-	paintGo(false);
+	goForm = { auth: s.goAuth };
+	paintGo();
 	for (const r of settingsEl.querySelectorAll('input[name="net"]')) r.checked = r.value === s.net;
 	$("set-wisp").value = s.wisp;
 	paintNetLock();
@@ -561,7 +543,6 @@ $("settings-form").addEventListener("submit", (e) => {
 	const net = provider === "local" ? "fetch" : provider === "opencode-go" ? "custom" : settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
 	const wisp = $("set-wisp").value.trim();
 	const problem = provider === "openrouter" && !key ? "An OpenRouter API key is required."
-		: provider === "opencode-go" && !goForm.auth && !goForm.pending ? "Sign in with OpenCode first."
 		: net === "custom" && !/^wss?:\/\//i.test(wisp) ? "The Wisp URL must start with wss:// (or ws://)."
 		: (net === "custom" && location.protocol === "https:" && /^ws:\/\//i.test(wisp) && !isLocalWisp(wisp))
 			? "An https page can use a plain ws:// server only on this machine (127.0.0.1 or localhost); any other host needs wss://."
@@ -577,7 +558,7 @@ $("settings-form").addEventListener("submit", (e) => {
 	}
 	// Switching source drops the other source's saved model id.
 	const switched = provider !== loadSettings().provider;
-	saveSettings({ provider, key, goAuth: goForm.auth, goPending: goForm.pending, net, wisp, ...(switched ? { model: "" } : {}) });
+	saveSettings({ provider, key, goAuth: goForm.auth, net, wisp, ...(switched ? { model: "" } : {}) });
 	// The dialog was opened only to get the local-network grant. *This* click is
 	// the gesture Chrome answers, so the socket is raised here and the boot runs
 	// straight away: a reload would throw the gesture away.
@@ -827,9 +808,15 @@ function renderProse(src) {
 // ---- chat rendering ------------------------------------------------------
 let turnFlow = null; // the per-turn container that keeps text and calls in order
 
+const emptyNode = $("empty");
 function clearEmpty() {
-	const e = $("empty");
-	if (e) e.remove();
+	emptyNode.remove();
+}
+function resetLog() {
+	logEl.replaceChildren(emptyNode);
+	turnFlow = null;
+	currentCallEls = new Map();
+	syncTyping();
 }
 
 function flow() {
@@ -1013,15 +1000,99 @@ async function setupGuest() {
 	} catch {}
 }
 
+// ---- event log -> chat (live turn and replay share it) ---------------------
+function createRenderer({ live = true } = {}) {
+	const r = { failed: false };
+	let agentBody = null; // the text element of the current step
+	let spokeInTurn = false; // the turn's first agent bubble carries the label
+	r.handle = (line) => {
+		line = line.trim();
+		if (!line) return;
+		let ev;
+		try {
+			ev = JSON.parse(line);
+		} catch {
+			return;
+		}
+		switch (ev.type) {
+			case "user":
+				if (!live && ev.text) { addMessage("user", ev.text); turnFlow = null; currentCallEls = new Map(); spokeInTurn = false; agentBody = null; }
+				break;
+			case "session_started":
+				if (live) setStatus(`working · ${String(ev.model || "").split("/").pop()}`, "", "working");
+				break;
+			case "assistant": {
+				// One bubble per step, in order: earlier steps' text stays above
+				// the tool calls they produced, then the next step writes below them.
+				if (ev.text) {
+					agentBody = addMessage("agent", ev.text, { unlabeled: spokeInTurn });
+					spokeInTurn = true;
+				} else {
+					agentBody = null;
+				}
+				for (const tc of ev.tool_calls || []) {
+					const input = tc.args || (() => {
+						try { return JSON.parse(tc.function?.arguments || "{}"); } catch { return {}; }
+					})();
+					const el = addCall({ name: tc.name || tc.function?.name, input });
+					currentCallEls.set(tc.id, el);
+				}
+				break;
+			}
+			case "call_started": {
+				if (ev.kind !== "tool" && ev.kind !== "mcp") break;
+				const existing = currentCallEls.get(ev.id);
+				if (existing) {
+					updateCall(existing, ev.info);
+					break;
+				}
+				const el = addCall(ev.info || {});
+				currentCallEls.set(ev.id, el);
+				break;
+			}
+			case "call_settled": {
+				if (ev.kind && ev.kind !== "tool" && ev.kind !== "mcp") break;
+				settleCall(currentCallEls.get(ev.id), ev);
+				break;
+			}
+			case "error":
+				addNote(`error: ${ev.message}${ev.status ? ` (${ev.status})` : ""}`, "err");
+				r.failed = true;
+				break;
+			case "turn_ended": {
+				const final = ev.final_text || "";
+				// `final_text` repeats the last step's text, which is already its own bubble.
+				if (final && (agentBody?._raw || "").trim() !== final.trim()) {
+					addMessage("agent", final, { unlabeled: spokeInTurn });
+					spokeInTurn = true;
+				}
+				if (ev.outcome !== "done") {
+					addNote(`turn ${ev.outcome}${ev.reason ? ` (${ev.reason})` : ""}`, ev.outcome === "paused" ? "" : "err");
+				}
+				break;
+			}
+			case "result": {
+				if (ev.error) addNote("kelir: " + ev.error, "err");
+				break;
+			}
+			default:
+				break;
+		}
+	};
+	return r;
+}
+
 // ---- one turn ------------------------------------------------------------
 async function runTurn(text) {
 	if (busy) return;
 	busy = true;
+	paintConvos();
 	sendEl.disabled = true;
 	promptEl.disabled = true;
 	stopEl.classList.remove("hidden");
 	document.body.classList.add("busy");
 	clearEmpty();
+	touchConvo(text);
 	addMessage("user", text);
 	turnFlow = null; // a fresh ordered container for this turn's agent output
 	setStatus("thinking…", "");
@@ -1030,9 +1101,7 @@ async function runTurn(text) {
 
 	const model = modelEl.value || cfg.defaultModel;
 	if (cfg.provider !== "local") saveSettings({ model });
-	let agentBody = null; // the text element of the current step
-	let spokeInTurn = false; // the turn's first agent bubble carries the label
-	let failed = false;
+	const renderer = createRenderer();
 
 	let goKey = "";
 	if (cfg.provider === "opencode-go") {
@@ -1057,85 +1126,14 @@ async function runTurn(text) {
 	try {
 		const proc = await kernel.spawn(
 			"kelir",
-			["run", "--json", "--name", "browser", "--provider", cfg.provider === "opencode-go" ? "opencode-go" : "openrouter", "--model", model, ...(cfg.provider === "local" ? ["--max-steps", "12"] : []), text],
+			["run", "--json", "--name", convos.active, "--provider", cfg.provider === "opencode-go" ? "opencode-go" : "openrouter", "--model", model, ...(cfg.provider === "local" ? ["--max-steps", "12"] : []), text],
 			{ pty: false, env, cwd: EMPTY, timeout: cfg.provider === "local" ? 900000 : 60000 },
 		);
 		running = proc;
 
 		const decoder = new TextDecoder();
 		let buf = "";
-		const handleLine = (line) => {
-			line = line.trim();
-			if (!line) return;
-			let ev;
-			try {
-				ev = JSON.parse(line);
-			} catch {
-				return;
-			}
-			switch (ev.type) {
-				case "session_started":
-					setStatus(`working · ${String(ev.model || "").split("/").pop()}`, "", "working");
-					break;
-				case "assistant": {
-					// One bubble per step, in order: earlier steps' text stays above
-					// the tool calls they produced, then the next step writes below them.
-					if (ev.text) {
-						agentBody = addMessage("agent", ev.text, { unlabeled: spokeInTurn });
-						spokeInTurn = true;
-					} else {
-						agentBody = null;
-					}
-					for (const tc of ev.tool_calls || []) {
-						const input = tc.args || (() => {
-							try { return JSON.parse(tc.function?.arguments || "{}"); } catch { return {}; }
-						})();
-						const el = addCall({ name: tc.name || tc.function?.name, input });
-						currentCallEls.set(tc.id, el);
-					}
-					break;
-				}
-				case "call_started": {
-					if (ev.kind !== "tool" && ev.kind !== "mcp") break;
-					const existing = currentCallEls.get(ev.id);
-					if (existing) {
-						updateCall(existing, ev.info);
-						break;
-					}
-					const el = addCall(ev.info || {});
-					currentCallEls.set(ev.id, el);
-					break;
-				}
-				case "call_settled": {
-					if (ev.kind && ev.kind !== "tool" && ev.kind !== "mcp") break;
-					settleCall(currentCallEls.get(ev.id), ev);
-					break;
-				}
-				case "error":
-					addNote(`error: ${ev.message}${ev.status ? ` (${ev.status})` : ""}`, "err");
-					failed = true;
-					break;
-				case "turn_ended": {
-					const final = ev.final_text || "";
-					// `final_text` repeats the last step's text, which is already its own bubble.
-					if (final && (agentBody?._raw || "").trim() !== final.trim()) {
-						addMessage("agent", final, { unlabeled: spokeInTurn });
-						spokeInTurn = true;
-					}
-					if (ev.outcome !== "done") {
-						addNote(`turn ${ev.outcome}${ev.reason ? ` (${ev.reason})` : ""}`, ev.outcome === "paused" ? "" : "err");
-					}
-					break;
-				}
-				case "result": {
-					if (ev.error) addNote("kelir: " + ev.error, "err");
-					break;
-				}
-				default:
-					break;
-			}
-		};
-
+		const handleLine = renderer.handle;
 		const pump = async (stream) => {
 			const reader = stream.getReader();
 			for (;;) {
@@ -1160,7 +1158,7 @@ async function runTurn(text) {
 		await pump(proc.stdout).catch(() => {});
 		await proc.ended.catch(() => {});
 	} catch (err) {
-		failed = true;
+		renderer.failed = true;
 		addNote("run failed: " + (err && err.message ? err.message : String(err)), "err");
 	} finally {
 		// The guest's writes are in its page cache: make the data disk durable
@@ -1170,12 +1168,13 @@ async function runTurn(text) {
 		} catch {}
 		running = null;
 		busy = false;
+		paintConvos();
 		document.body.classList.remove("busy");
 		syncTyping();
 		sendEl.disabled = false;
 		promptEl.disabled = false;
 		stopEl.classList.add("hidden");
-		setStatus(failed ? "last turn failed" : "ready", failed ? "err" : "ok");
+		setStatus(renderer.failed ? "last turn failed" : "ready", renderer.failed ? "err" : "ok");
 		if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
 	}
 }
@@ -1246,11 +1245,175 @@ resetEl.addEventListener("click", async () => {
 	clearTimeout(resetArmed);
 	// A new disk name is a new disk: the old one is left for the browser to collect.
 	localStorage.setItem(GEN_KEY, String(diskGen() + 1));
+	localStorage.removeItem(CONVOS_KEY);
 	try {
 		await kernel?.stop?.();
 	} catch {}
 	location.reload();
 });
+
+
+// ---- conversations ---------------------------------------------------------
+// Each conversation is one named kelir session in the guest (`kelir run --name
+// <id>`), so its log lives on the data disk with everything else. The list
+// (id, title, last used) is only an index kept in this browser. Switching
+// clears the transcript and replays the session's events.jsonl through the
+// same renderer a live turn uses.
+const CONVOS_KEY = "bayang.convos";
+const STATE_DIR = "$HOME/.local/state/kelir";
+const SESSION_OF = `sed -n 's/.*"session":"\\([^"]*\\)".*/\\1/p'`;
+function loadConvos() {
+	try {
+		const c = JSON.parse(localStorage.getItem(CONVOS_KEY) || "null");
+		if (c && Array.isArray(c.list) && c.list.some((x) => x.id === c.active)) return c;
+	} catch {}
+	// First run, or an upgrade from the single "browser" session.
+	return { active: "browser", list: [{ id: "browser", title: "", used: true, updated: Date.now() }] };
+}
+let convos = loadConvos();
+const saveConvos = () => localStorage.setItem(CONVOS_KEY, JSON.stringify(convos));
+const convoById = (id) => convos.list.find((x) => x.id === id);
+const convoTitle = (c) => c.title || "New chat";
+function newConvoId() {
+	return "c-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+}
+// Called when a message is sent: the first one names the conversation.
+function touchConvo(text) {
+	const c = convoById(convos.active);
+	if (!c) return;
+	if (!c.title) c.title = text.replace(/\s+/g, " ").trim().slice(0, 60);
+	c.used = true;
+	c.updated = Date.now();
+	convos.list.sort((a, b) => b.updated - a.updated);
+	saveConvos();
+	paintConvos();
+}
+
+const convoListEl = $("convo-list");
+function paintConvos() {
+	convoListEl.replaceChildren();
+	for (const c of convos.list) {
+		const row = document.createElement("div");
+		row.className = "convo" + (c.id === convos.active ? " active" : "");
+		const pick = document.createElement("button");
+		pick.type = "button";
+		pick.className = "convo-pick";
+		pick.dataset.id = c.id;
+		pick.disabled = busy && c.id !== convos.active;
+		const t = document.createElement("span");
+		t.className = "convo-title";
+		t.textContent = convoTitle(c);
+		const when = document.createElement("span");
+		when.className = "convo-when";
+		when.textContent = c.used ? ago(c.updated) : "";
+		pick.append(t, when);
+		const del = document.createElement("button");
+		del.type = "button";
+		del.className = "icon-btn danger convo-del";
+		del.dataset.id = c.id;
+		del.title = "Delete conversation";
+		del.setAttribute("aria-label", "Delete conversation");
+		del.disabled = busy;
+		del.innerHTML = icon("x");
+		row.append(pick, del);
+		convoListEl.appendChild(row);
+	}
+	$("new-chat").disabled = busy;
+	$("new-chat-top").disabled = busy;
+}
+function ago(ts) {
+	const m = Math.max(0, Math.round((Date.now() - ts) / 60000));
+	if (m < 1) return "now";
+	if (m < 60) return m + "m";
+	if (m < 1440) return Math.round(m / 60) + "h";
+	return Math.round(m / 1440) + "d";
+}
+const isDrawerOpen = () => document.body.classList.contains("drawer-open");
+function setDrawer(open) {
+	document.body.classList.toggle("drawer-open", open);
+	$("menu-btn").setAttribute("aria-expanded", String(open));
+	if (open) paintConvos();
+}
+
+// Read a conversation's log back out of the guest and draw it.
+async function replayConvo(id) {
+	resetLog();
+	const c = convoById(id);
+	if (!c || !c.used) return;
+	let r;
+	try {
+		r = await sh(`n="${STATE_DIR}/names/${id}"; [ -f "$n" ] || exit 3; s=$(${SESSION_OF} "$n"); cat "${STATE_DIR}/sessions/$s/events.jsonl" 2>/dev/null`);
+	} catch (e) {
+		addNote("could not load this conversation: " + (e.message || e), "err");
+		return;
+	}
+	if (r.code !== 0 || !r.out) return;
+	const renderer = createRenderer({ live: false });
+	for (const line of r.out.split("\n")) renderer.handle(line);
+	turnFlow = null;
+	scrollDown(true);
+}
+
+// A conversation nobody wrote in leaves no session behind: don't list it.
+function dropIfUnused(id) {
+	const c = convoById(id);
+	if (c && !c.used) convos.list = convos.list.filter((x) => x !== c);
+}
+async function switchConvo(id) {
+	if (busy || !kernel) return;
+	setDrawer(false);
+	if (id === convos.active) return;
+	dropIfUnused(convos.active);
+	convos.active = id;
+	saveConvos();
+	await replayConvo(id);
+	paintConvos();
+	if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
+}
+function newConvo() {
+	if (busy || !kernel) return;
+	setDrawer(false);
+	const cur = convoById(convos.active);
+	if (cur && !cur.used) { promptEl.focus(); return; } // already on a blank one
+	const c = { id: newConvoId(), title: "", used: false, updated: Date.now() };
+	convos.list.unshift(c);
+	convos.active = c.id;
+	saveConvos();
+	resetLog();
+	paintConvos();
+	if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
+}
+async function deleteConvo(id) {
+	if (busy || !kernel) return;
+	const c = convoById(id);
+	if (!c) return;
+	if (c.used) {
+		try {
+			await sh(`n="${STATE_DIR}/names/${id}"; s=$(${SESSION_OF} "$n" 2>/dev/null); [ -n "$s" ] && rm -rf "${STATE_DIR}/sessions/$s"; rm -f "$n"`);
+			await kernel.sync({ timeout: 15000 });
+		} catch {}
+	}
+	convos.list = convos.list.filter((x) => x !== c);
+	if (!convos.list.length) convos.list.push({ id: newConvoId(), title: "", used: false, updated: Date.now() });
+	if (id === convos.active) {
+		convos.active = convos.list[0].id;
+		await replayConvo(convos.active);
+	}
+	saveConvos();
+	paintConvos();
+}
+
+$("menu-btn").addEventListener("click", () => setDrawer(!isDrawerOpen()));
+$("drawer-scrim").addEventListener("click", () => setDrawer(false));
+$("new-chat").addEventListener("click", newConvo);
+$("new-chat-top").addEventListener("click", newConvo);
+convoListEl.addEventListener("click", (e) => {
+	const del = e.target.closest(".convo-del");
+	if (del) { deleteConvo(del.dataset.id); return; }
+	const pick = e.target.closest(".convo-pick");
+	if (pick) switchConvo(pick.dataset.id);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && isDrawerOpen()) setDrawer(false); });
 
 // ---- models: OpenRouter's public list, straight from the page ------------
 async function freeModels() {
@@ -1306,7 +1469,7 @@ async function imageSource() {
 // ---- boot ----------------------------------------------------------------
 async function main() {
 	const settings = loadSettings();
-	if (settings.provider === "openrouter" && !settings.key || settings.provider === "opencode-go" && !settings.goAuth && !settings.goPending) {
+	if (settings.provider === "openrouter" && !settings.key) {
 		bootEl.classList.add("hidden");
 		setStatus("choose a model", "err", "setup");
 		openSettings({ required: true });
@@ -1452,13 +1615,12 @@ async function boot(settings) {
 		return;
 	}
 
-	if (settings.provider === "opencode-go" && settings.goPending) {
+	if (settings.provider === "opencode-go" && !settings.goAuth) {
 		bootLog("Signing in to OpenCode");
 		try {
-			cfg.goAuth = await goFinishSignIn(settings.goPending);
-			cfg.goPending = null;
+			cfg.goAuth = await goSignIn();
+			saveSettings({ goAuth: cfg.goAuth });
 		} catch (e) {
-			saveSettings({ goPending: null });
 			bootEl.classList.add("hidden");
 			setStatus("sign in failed", "err", "setup");
 			openSettings();
@@ -1475,7 +1637,9 @@ async function boot(settings) {
 	setStatus("ready", "ok");
 	// Don't pop the on-screen keyboard on touch devices; the user taps the box.
 	if (window.matchMedia("(hover: hover)").matches) promptEl.focus();
-	window.__kelir = { kernel, runTurn, cfg, get busy() { return busy; } };
+	window.__kelir = { kernel, runTurn, cfg, get busy() { return busy; }, get convos() { return convos; }, newConvo, switchConvo, deleteConvo };
+	await replayConvo(convos.active);
+	paintConvos();
 	await ensureGuestNetwork(settings);
 }
 
