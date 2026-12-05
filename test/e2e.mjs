@@ -1,10 +1,10 @@
 // End-to-end: drive the built static site in headless Chromium.
-//   APP_URL=http://127.0.0.1:8792/ NET=fetch|mercury|custom [WISP=wss://…] node test/e2e.mjs
+//   APP_URL=http://127.0.0.1:8791/ NET=fetch|mercury|custom [WISP=wss://…] node test/e2e.mjs
 // The OpenRouter key comes from OPENROUTER_API_KEY or ./.env (never printed).
 import fs from "node:fs";
 import { chromium } from "playwright-core";
 
-const URL = process.env.APP_URL || "http://127.0.0.1:8792/";
+const URL = process.env.APP_URL || "http://127.0.0.1:8791/";
 const NET = process.env.NET || "fetch";
 const PROMPT = process.env.PROMPT || "Run `uname -m` and `git --version` with bash and tell me both results in one line.";
 const EXE = process.env.CHROME_PATH || chromium.executablePath();

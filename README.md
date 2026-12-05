@@ -77,7 +77,7 @@ skip the service worker.
 ## Tests
 
 Headless Chromium (playwright-core) drives the built site. They need a working
-`OPENROUTER_API_KEY` (env or `.env`) and spend a turn each.
+`OPENROUTER_API_KEY` (env or `.env`; copy `.env.example`) and spend a turn each.
 
 ```bash
 node test/net-fetch.test.mjs                         # unit: the fetch backend, no network
@@ -85,6 +85,7 @@ APP_URL=http://127.0.0.1:8791/ node test/e2e.mjs     # boot + one agent turn (NE
 APP_URL=… node test/e2e-extra.mjs                    # key dialog, persistence across reload, main-thread stalls
 APP_URL=… npm run test:mobile                        # 320 / 390 / 412 px, keyboard shrink
 APP_URL=… npm run test:ui                            # transcript ordering, collapsed calls, markdown
+APP_URL=… node test/live-shots.mjs                  # mid-turn and end-of-turn screenshots from a real turn
 APP_URL=… node test/shots.mjs <label>                # design review: boot, empty, chat, settings × desktop/mobile (SCHEME=light too)
 ```
 
