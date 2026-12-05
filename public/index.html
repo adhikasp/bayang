@@ -128,11 +128,14 @@
 			<div class="set-panel" id="panel-model" data-panel="model" role="tabpanel">
 				<h3>Model</h3><p class="set-lead">Where your agent thinks: a hosted OpenRouter model or one that runs inside this tab.</p>
 				<fieldset class="field" id="src-field">
-					<legend>Source</legend>
+					<legend>Provider</legend>
 					<div class="opts">
 						<label class="opt"><input type="radio" name="src" value="openrouter" />
 							<span class="t">OpenRouter <em>hosted</em></span>
 							<span class="d">Use your own OpenRouter key. Free models cost nothing and are far stronger than the on-device one.</span></label>
+						<label class="opt" id="opt-go"><input type="radio" name="src" value="opencode-go" />
+							<span class="t">OpenCode Go <em id="go-tag">needs Wisp</em></span>
+							<span class="d">Open-weight models (DeepSeek, Kimi, GLM, Qwen…) on your OpenCode Go plan. It cannot be called from a browser page directly, so <span id="go-locked">it needs a Wisp proxy: <button type="button" class="linkish inline" id="go-to-net">set Network to Custom Wisp</button>.</span><span id="go-ready" class="hidden">your Wisp proxy carries the requests.</span></span></label>
 						<label class="opt"><input type="radio" name="src" value="local" />
 							<span class="t">On-device <em id="local-tag">download</em></span>
 							<span class="d">LFM3&nbsp;1.7B runs inside this tab, no key and no server. One-time <b id="local-size">750&nbsp;MB</b> download from Hugging Face, kept in this browser. Slow and basic: expect simple tasks only.</span></label>
@@ -165,6 +168,15 @@
 					</div>
 					<button type="button" id="or-keep" class="linkish hidden">Keep the current key</button>
 					</div>
+				</div>
+				<div class="field hidden" id="go-field">
+					<span class="lbl">OpenCode Go</span>
+					<label class="lbl sub" for="set-go-key">API key</label>
+					<div class="key-row">
+						<input id="set-go-key" type="password" placeholder="oc_sk_…" spellcheck="false" autocapitalize="off" autocomplete="off" />
+						<button type="button" id="set-go-eye" class="icon-btn" title="Show or hide the key" aria-label="Show or hide the key"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button>
+					</div>
+					<small>Create one in the <a href="https://opencode.ai/auth" target="_blank" rel="noreferrer">OpenCode console</a> (you need an active Go plan). Kept in <code>localStorage</code> and sent only to opencode.ai, through your Wisp proxy.</small>
 				</div>
 				<div class="field hidden" id="local-field">
 					<span class="lbl">On-device model</span>
