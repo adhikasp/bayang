@@ -19,17 +19,23 @@
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="dark light" />
-<meta name="theme-color" content="#090b0e" media="(prefers-color-scheme: dark)" />
-<meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#0f0a07" media="(prefers-color-scheme: dark)" />
+<meta name="theme-color" content="#f3e8d0" media="(prefers-color-scheme: light)" />
 <meta name="description" content="A full AI agent running entirely in your browser: kelir, with its own sandboxed Linux machine in the tab. No server, nothing to install." />
 <title>kelir · an AI agent that runs in your browser</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%235eead4'/%3E%3Cstop offset='1' stop-color='%237dd3fc'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M10 10.5l6 5.5-6 5.5' fill='none' stroke='%23052e2a' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M18.5 22h5' stroke='%23052e2a' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f6cc72'/%3E%3Cstop offset='1' stop-color='%23ea8a38'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cg transform='translate(7.4 4.2) scale(.36)'%3E%3Cpath fill-rule='evenodd' fill='%232a1706' d='M24 2 C26 10 36 14 41 26 C45 38 45 54 41 62 L7 62 C3 54 3 38 7 26 C12 14 22 10 24 2 Z M17 62 V47 C17 41 20 38 24 38 C28 38 31 41 31 47 V62 Z'/%3E%3C/g%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-<defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5eead4"/><stop offset="1" stop-color="#7dd3fc"/></linearGradient></defs>
-<symbol id="logo" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="url(#lg)"/><path d="M10 10.5l6 5.5-6 5.5" fill="none" stroke="#052e2a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M18.5 22h5" stroke="#052e2a" stroke-width="2.6" stroke-linecap="round" fill="none"/></symbol>
+<defs>
+<linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6cc72"/><stop offset="1" stop-color="#ea8a38"/></linearGradient>
+<!-- the gunungan (kayon), the tree-of-life puppet that opens and closes a wayang: perforations are cut-outs the lamp shines through -->
+<mask id="gm" maskUnits="userSpaceOnUse" x="0" y="0" width="48" height="64"><rect width="48" height="64" fill="#000"/><path d="M24 2 C26 10 36 14 41 26 C45 38 45 54 41 62 L7 62 C3 54 3 38 7 26 C12 14 22 10 24 2 Z" fill="#fff"/><g fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"><path d="M24 36V13M24 31q-7-1-9-8M24 31q7-1 9-8M24 25q-5-1-7-7M24 25q5-1 7-7M24 19q-3-1-4-4M24 19q3-1 4-4"/></g><path d="M17 62 V47 C17 41 20 38 24 38 C28 38 31 41 31 47 V62 Z" fill="#000"/><g fill="#000"><circle cx="24" cy="7" r="1"/><circle cx="12" cy="38" r=".9"/><circle cx="36" cy="38" r=".9"/><circle cx="11" cy="48" r=".9"/><circle cx="37" cy="48" r=".9"/><circle cx="12" cy="57" r=".9"/><circle cx="36" cy="57" r=".9"/></g></mask>
+<mask id="gm-s" maskUnits="userSpaceOnUse" x="0" y="0" width="48" height="64"><rect width="48" height="64" fill="#000"/><path d="M24 2 C26 10 36 14 41 26 C45 38 45 54 41 62 L7 62 C3 54 3 38 7 26 C12 14 22 10 24 2 Z" fill="#fff"/><g fill="none" stroke="#000" stroke-width="3" stroke-linecap="round"><path d="M24 36V14M24 29q-6-1-8-7M24 29q6-1 8-7"/></g><path d="M17 62 V47 C17 41 20 38 24 38 C28 38 31 41 31 47 V62 Z" fill="#000"/></mask>
+</defs>
+<symbol id="logo" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="url(#lg)"/><g transform="translate(7.4 4.2) scale(.36)"><path d="M24 2 C26 10 36 14 41 26 C45 38 45 54 41 62 L7 62 C3 54 3 38 7 26 C12 14 22 10 24 2 Z" fill="#2a1706" mask="url(#gm-s)"/></g></symbol>
+<symbol id="gunungan" viewBox="0 0 48 64"><path d="M24 2 C26 10 36 14 41 26 C45 38 45 54 41 62 L7 62 C3 54 3 38 7 26 C12 14 22 10 24 2 Z" style="fill:var(--puppet)" mask="url(#gm)"/><path d="M24 2 C26 10 36 14 41 26 C45 38 45 54 41 62 L7 62 C3 54 3 38 7 26 C12 14 22 10 24 2 Z" fill="none" style="stroke:var(--rim)" stroke-width=".7"/></symbol>
 <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></symbol>
 <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
 <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></symbol>
@@ -63,7 +69,7 @@
 <main id="main">
 	<div class="wrap" id="log">
 		<section id="empty">
-			<svg class="hero-mark" aria-hidden="true"><use href="#logo"/></svg>
+			<div class="stage" aria-hidden="true"><i class="lamp"></i><svg class="hero-mark"><use href="#logo"/></svg></div>
 			<h2>A full AI agent, <em>running entirely in your browser</em></h2>
 			<p>It plans, runs shell commands and edits files on its own sandboxed Linux machine inside this tab. No server, nothing to install.</p>
 			<div class="specs" id="specs"></div>
@@ -151,7 +157,7 @@
 
 <div id="boot">
 	<div class="card">
-		<svg class="boot-mark" aria-hidden="true"><use href="#logo"/></svg>
+		<div class="stage" aria-hidden="true"><i class="lamp"></i><svg class="boot-mark"><use href="#logo"/></svg></div>
 		<h2>Starting your agent</h2>
 		<div class="bar"></div>
 		<div class="log" id="bootlog"></div>
