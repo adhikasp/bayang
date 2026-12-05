@@ -10,8 +10,8 @@ export function testKey() {
 export async function newSeededContext(browser, opts = {}) {
 	const ctx = await browser.newContext(opts);
 	await ctx.addInitScript(([key, net, wisp]) => {
-		if (!localStorage.getItem("unkernel-kelir.settings")) {
-			localStorage.setItem("unkernel-kelir.settings", JSON.stringify({ key, net, wisp, model: "stealth/tinsel-alpha" }));
+		if (!localStorage.getItem("bayang.settings")) {
+			localStorage.setItem("bayang.settings", JSON.stringify({ key, net, wisp, model: "stealth/tinsel-alpha" }));
 		}
 	}, [testKey(), process.env.NET || "fetch", process.env.WISP || ""]);
 	return ctx;

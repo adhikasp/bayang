@@ -25,7 +25,12 @@ let currentCallEls = new Map(); // call id -> element
 let booted = false;
 
 const EMPTY = "/home/user";
-const GEN_KEY = "unkernel-kelir.disk";
+// One-time carry-over from the pre-rename "unkernel-kelir.*" keys.
+for (const k of ["settings", "disk"]) {
+	const o = localStorage.getItem(`unkernel-kelir.${k}`);
+	if (o !== null && localStorage.getItem(`bayang.${k}`) === null) localStorage.setItem(`bayang.${k}`, o);
+}
+const GEN_KEY = "bayang.disk";
 function diskGen() {
 	return Number(localStorage.getItem(GEN_KEY) || "1") || 1;
 }
@@ -34,7 +39,7 @@ provider = "openrouter"
 `;
 
 // ---- settings (browser-side only) ----------------------------------------
-const SETTINGS_KEY = "unkernel-kelir.settings";
+const SETTINGS_KEY = "bayang.settings";
 const WISP_PUBLIC = "wss://wisp.mercurywork.shop/"; // MercuryWorkshop's public demo server
 const DEFAULT_MODEL = "stealth/tinsel-alpha";
 // Guest-visible plain-HTTP host -> the https origin the page's fetch() replays it against.

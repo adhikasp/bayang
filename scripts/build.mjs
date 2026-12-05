@@ -61,13 +61,13 @@ if (!process.env.FORCE && samePackages && mtime(image) > Math.max(...inputs.map(
 	console.log(`image: up to date (${rel(image)}, ${mb(image)})`);
 } else {
 	console.log(`image: baking [${PACKAGES}] + kelir into the stock image (docker)`);
-	run("docker", ["build", "-q", "-t", "unkernel-kelir-bake", "image"]);
+	run("docker", ["build", "-q", "-t", "bayang-bake", "image"]);
 	const out = fs.mkdtempSync(path.join(VENDOR, "out-"));
 	try {
 		run("docker", [
 			"run", "--rm", "-e", `PACKAGES=${PACKAGES}`,
 			"-v", `${stock}:/in/alpine.erofs:ro`, "-v", `${kelir}:/in/kelir:ro`, "-v", `${out}:/out`,
-			"unkernel-kelir-bake",
+			"bayang-bake",
 		], { stdio: ["ignore", "ignore", "inherit"] });
 		fs.copyFileSync(path.join(out, "image.erofs"), image);
 	} finally {

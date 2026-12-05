@@ -17,8 +17,8 @@ if (!key) throw new Error("no OPENROUTER_API_KEY");
 const browser = await chromium.launch({ executablePath: EXE, headless: true, args: ["--no-sandbox"] });
 const ctx = await browser.newContext();
 await ctx.addInitScript(([k, net, wisp]) => {
-	if (!localStorage.getItem("unkernel-kelir.settings")) {
-		localStorage.setItem("unkernel-kelir.settings", JSON.stringify({ key: k, net, wisp, model: "stealth/tinsel-alpha" }));
+	if (!localStorage.getItem("bayang.settings")) {
+		localStorage.setItem("bayang.settings", JSON.stringify({ key: k, net, wisp, model: "stealth/tinsel-alpha" }));
 	}
 }, [key, NET, process.env.WISP || ""]);
 const page = await ctx.newPage();

@@ -1,5 +1,5 @@
 {
-  "name": "unkernel-kelir",
+  "name": "bayang",
   "version": "0.1.0",
   "private": true,
   "description": "Linux in the browser (unkernel/wasm) running the kelir agent harness inside the guest, with a chat UI",

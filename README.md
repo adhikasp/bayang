@@ -1,4 +1,4 @@
-# unkernel-kelir
+# bayang
 
 A full AI agent running entirely in your browser: the [kelir](https://github.com/adhikasp/kelir)
 agent harness, with its own sandboxed Linux machine inside the tab. You type into a chat; the agent answers, runs

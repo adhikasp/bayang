@@ -23,7 +23,7 @@ await page.fill("#set-key", key);
 ok(await page.isChecked('input[name=net][value=fetch]'), "direct (fetch) is the default network");
 await Promise.all([page.waitForNavigation(), page.click("#set-save")]);
 await ready();
-const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("unkernel-kelir.settings")));
+const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("bayang.settings")));
 ok(stored.key === key && stored.net === "fetch", "key and network persisted in localStorage");
 
 // b) turn + responsiveness
