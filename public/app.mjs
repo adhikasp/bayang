@@ -43,6 +43,8 @@ provider = "openrouter"
 // ---- settings (browser-side only) ----------------------------------------
 const SETTINGS_KEY = "bayang.settings";
 const DEFAULT_MODEL = "stealth/tinsel-alpha";
+const GO_DEFAULT_MODEL = "deepseek-v4.1-flash";
+const GO_MODELS_URL = "https://opencode.ai/inference/go/v1/models"; // answers CORS *, no key needed
 // Guest-visible plain-HTTP host -> the https origin the page's fetch() replays it against.
 const FETCH_HOSTS = { "openrouter.ai": "https://openrouter.ai" };
 const FETCH_BASE_URL = "http://openrouter.ai/api/v1";
@@ -72,10 +74,13 @@ const WISP_CMD = "npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE";
 function loadSettings() {
 	let s = {};
 	try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"); } catch {}
+	// OpenCode Go has no CORS on its chat path, so it only exists behind a Wisp proxy.
+	const provider = s.provider === "local" ? "local" : s.provider === "opencode-go" && s.net === "custom" ? "opencode-go" : "openrouter";
 	return {
 		key: s.key || "",
-		provider: s.provider === "local" ? "local" : "openrouter",
-		net: s.provider !== "local" && s.net === "custom" ? "custom" : "fetch",
+		goKey: s.goKey || "",
+		provider,
+		net: provider !== "local" && s.net === "custom" ? "custom" : "fetch",
 		wisp: s.wisp || "",
 		model: s.model || "",
 	};
@@ -309,10 +314,27 @@ $("or-disconnect").addEventListener("click", () => {
 	paintKey(false);
 	toast("Key removed from this form. Save to apply.");
 });
+// OpenCode Go is selectable only while the network is a Wisp proxy, and the
+// network cannot go back to Direct while Go is the provider.
+function paintNetLock() {
+	const wisp = settingsEl.querySelector('input[name="net"]:checked')?.value === "custom";
+	const go = sourceOf() === "opencode-go";
+	const goRadio = settingsEl.querySelector('input[name="src"][value="opencode-go"]');
+	goRadio.disabled = !wisp;
+	$("opt-go").classList.toggle("disabled", !wisp);
+	$("go-tag").textContent = wisp ? "ready" : "needs Wisp";
+	$("go-locked").classList.toggle("hidden", wisp);
+	$("go-ready").classList.toggle("hidden", !wisp);
+	settingsEl.querySelector('input[name="net"][value="fetch"]').disabled = go;
+}
+$("go-to-net").addEventListener("click", (e) => { e.preventDefault(); showTab("network"); });
 function paintSource() {
 	const local = sourceOf() === "local";
-	$("key-field").classList.toggle("hidden", local);
+	const go = sourceOf() === "opencode-go";
+	$("key-field").classList.toggle("hidden", local || go);
+	$("go-field").classList.toggle("hidden", !go);
 	$("net-field").classList.toggle("hidden", local);
+	paintNetLock();
 	$("net-local-note").classList.toggle("hidden", !local);
 	$("local-field").classList.toggle("hidden", !local);
 	if (local) paintLocalState();
@@ -345,8 +367,10 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	for (const r of settingsEl.querySelectorAll('input[name="src"]')) r.checked = r.value === s.provider;
 	paintSource();
 	$("set-key").value = s.key;
+	$("set-go-key").value = s.goKey;
 	for (const r of settingsEl.querySelectorAll('input[name="net"]')) r.checked = r.value === s.net;
 	$("set-wisp").value = s.wisp;
+	paintNetLock();
 	// A saved key gets a live sentence (cap left, expiry, free requests today).
 	if (s.provider === "openrouter" && s.key) {
 		showOrStatus("Checking this key…");
@@ -377,7 +401,7 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	if (localNetwork) setTimeout(() => $("set-save")?.focus(), 30);
 }
 for (const r of settingsEl.querySelectorAll('input[name="net"]')) {
-	r.addEventListener("change", () => { $("set-wisp").disabled = r.value !== "custom" || !r.checked; paintWispHelp(); });
+	r.addEventListener("change", () => { $("set-wisp").disabled = r.value !== "custom" || !r.checked; paintWispHelp(); paintNetLock(); });
 }
 $("set-wisp").addEventListener("input", paintWispHelp);
 $("wisp-local").addEventListener("click", () => {
@@ -385,6 +409,7 @@ $("wisp-local").addEventListener("click", () => {
 	settingsEl.querySelector('input[name="net"][value="custom"]').checked = true;
 	$("set-wisp").disabled = false;
 	paintWispHelp();
+	paintNetLock();
 	askLocalNetwork(LOCAL_WISP);
 });
 $("settings-btn").addEventListener("click", () => {
@@ -407,9 +432,11 @@ $("settings-form").addEventListener("submit", (e) => {
 	e.preventDefault();
 	const provider = sourceOf();
 	const key = $("set-key").value.trim();
-	const net = provider === "local" ? "fetch" : settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
+	const goKey = $("set-go-key").value.trim();
+	const net = provider === "local" ? "fetch" : provider === "opencode-go" ? "custom" : settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
 	const wisp = $("set-wisp").value.trim();
 	const problem = provider === "openrouter" && !key ? "An OpenRouter API key is required."
+		: provider === "opencode-go" && !goKey ? "An OpenCode Go API key is required."
 		: net === "custom" && !/^wss?:\/\//i.test(wisp) ? "The Wisp URL must start with wss:// (or ws://)."
 		: (net === "custom" && location.protocol === "https:" && /^ws:\/\//i.test(wisp) && !isLocalWisp(wisp))
 			? "An https page can use a plain ws:// server only on this machine (127.0.0.1 or localhost); any other host needs wss://."
@@ -420,12 +447,12 @@ $("settings-form").addEventListener("submit", (e) => {
 		p.className = "err";
 		p.textContent = problem;
 		$("settings-form").querySelector(".actions").before(p);
-		showTab(/Wisp|ws/.test(problem) ? "network" : "model");
+		showTab(/Wisp|ws:/.test(problem) ? "network" : "model");
 		return;
 	}
 	// Switching source drops the other source's saved model id.
 	const switched = provider !== loadSettings().provider;
-	saveSettings({ provider, key, net, wisp, ...(switched ? { model: "" } : {}) });
+	saveSettings({ provider, key, goKey, net, wisp, ...(switched ? { model: "" } : {}) });
 	// The dialog was opened only to get the local-network grant. *This* click is
 	// the gesture Chrome answers, so the socket is raised here and the boot runs
 	// straight away: a reload would throw the gesture away.
@@ -877,7 +904,7 @@ async function runTurn(text) {
 	syncTyping();
 
 	const model = modelEl.value || cfg.defaultModel;
-	if (cfg.provider === "openrouter") saveSettings({ model });
+	if (cfg.provider !== "local") saveSettings({ model });
 	let agentBody = null; // the text element of the current step
 	let spokeInTurn = false; // the turn's first agent bubble carries the label
 	let failed = false;
@@ -886,7 +913,7 @@ async function runTurn(text) {
 		// On-device: kelir talks to the in-page model through the routed host local.llm.
 		? { OPENROUTER_API_KEY: "local", HOME: EMPTY, KELIR_BASE_URL: (await loadLocalLlm()).LOCAL_BASE_URL }
 		: {
-			OPENROUTER_API_KEY: cfg.key,
+			...(cfg.provider === "opencode-go" ? { KELIR_GO_API_KEY: cfg.goKey } : { OPENROUTER_API_KEY: cfg.key }),
 			HOME: EMPTY,
 			// Direct mode: plain HTTP to a routed host, replayed by the page's fetch().
 			...(cfg.net === "fetch" ? { KELIR_BASE_URL: FETCH_BASE_URL } : {}),
@@ -895,7 +922,7 @@ async function runTurn(text) {
 	try {
 		const proc = await kernel.spawn(
 			"kelir",
-			["run", "--json", "--name", "browser", "--provider", "openrouter", "--model", model, ...(cfg.provider === "local" ? ["--max-steps", "12"] : []), text],
+			["run", "--json", "--name", "browser", "--provider", cfg.provider === "opencode-go" ? "opencode-go" : "openrouter", "--model", model, ...(cfg.provider === "local" ? ["--max-steps", "12"] : []), text],
 			{ pty: false, env, cwd: EMPTY, timeout: cfg.provider === "local" ? 900000 : 60000 },
 		);
 		running = proc;
@@ -1037,6 +1064,12 @@ $("suggest").addEventListener("click", (e) => {
 const toBottomEl = $("to-bottom");
 $("main").addEventListener("scroll", () => toBottomEl.classList.toggle("show", !atBottom(220)), { passive: true });
 toBottomEl.addEventListener("click", () => scrollDown(true));
+$("set-go-eye").addEventListener("click", () => {
+	const inp = $("set-go-key");
+	const show = inp.type === "password";
+	inp.type = show ? "text" : "password";
+	$("set-go-eye").querySelector("use").setAttribute("href", show ? "#i-eyeoff" : "#i-eye");
+});
 $("set-eye").addEventListener("click", () => {
 	const k = $("set-key");
 	const show = k.type === "password";
@@ -1103,6 +1136,16 @@ async function freeModels() {
 		.sort((a, b) => (a.id === DEFAULT_MODEL ? -1 : b.id === DEFAULT_MODEL ? 1 : a.id.localeCompare(b.id)));
 }
 
+async function goModels() {
+	const res = await fetch(GO_MODELS_URL, { cache: "no-cache" });
+	if (!res.ok) throw new Error(`models: HTTP ${res.status}`);
+	const body = await res.json();
+	return (body.data || [])
+		.filter((m) => (m.type || "chat") === "chat" && m.capabilities?.tools?.supported !== false)
+		.map((m) => ({ id: m.id, name: m.name || m.id }))
+		.sort((a, b) => (a.id === GO_DEFAULT_MODEL ? -1 : b.id === GO_DEFAULT_MODEL ? 1 : a.name.localeCompare(b.name)));
+}
+
 // The kernel reads the guest image lazily with Range requests. Hosts that lack
 // them (python -m http.server) get the whole file downloaded once, then served
 // to the kernel from a blob: URL, which does support Range.
@@ -1134,7 +1177,7 @@ async function imageSource() {
 // ---- boot ----------------------------------------------------------------
 async function main() {
 	const settings = loadSettings();
-	if (settings.provider !== "local" && !settings.key) {
+	if (settings.provider === "openrouter" && !settings.key || settings.provider === "opencode-go" && !settings.goKey) {
 		bootEl.classList.add("hidden");
 		setStatus("choose a model", "err", "setup");
 		openSettings({ required: true });
@@ -1171,7 +1214,8 @@ async function localNetworkState() {
 async function boot(settings) {
 	const local = settings.provider === "local";
 	let localMod = null;
-	cfg = { ...settings, defaultModel: settings.model || DEFAULT_MODEL, models: [] };
+	const go = settings.provider === "opencode-go";
+	cfg = { ...settings, defaultModel: settings.model || (go ? GO_DEFAULT_MODEL : DEFAULT_MODEL), models: [] };
 	const wispUrl = wispUrlFor(settings);
 
 	if (local) {
@@ -1205,7 +1249,7 @@ async function boot(settings) {
 	} else {
 		bootLog("Loading the model list");
 		try {
-			cfg.models = await freeModels();
+			cfg.models = go ? await goModels() : await freeModels();
 		} catch (e) {
 			bootLog("Model list unavailable (" + (e.message || e) + "), using the default");
 		}
