@@ -48,6 +48,7 @@
 <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
 <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
 <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M9.9 4.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.2"/><path d="M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6"/><path d="m2 2 20 20"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
 <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"/></symbol>
 <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
 <symbol id="i-term" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
@@ -56,6 +57,7 @@
 <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
 </svg>
 <header>
+	<button id="set-back" class="icon-btn hidden" type="button" title="Back to chat" aria-label="Back to chat"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
 	<div class="brand">
 		<svg class="mark" aria-hidden="true"><use href="#logo"/></svg>
 		<h1>bayang <span>agent in your browser</span></h1>
@@ -110,76 +112,94 @@
 	</div>
 </footer>
 
-<dialog id="settings">
-	<form method="dialog" id="settings-form" autocomplete="off">
-		<div class="dlg-head">
-			<svg class="mark" aria-hidden="true"><use href="#logo"/></svg>
-			<div><h2 id="dlg-title">Settings</h2><p id="dlg-sub">Stored in this browser only</p></div>
-		</div>
-		<fieldset class="field" id="src-field">
-			<legend>Model</legend>
-			<div class="opts">
-				<label class="opt"><input type="radio" name="src" value="openrouter" />
-					<span class="t">OpenRouter <em>hosted</em></span>
-					<span class="d">Use your own OpenRouter key. Free models cost nothing and are far stronger than the on-device one.</span></label>
-				<label class="opt"><input type="radio" name="src" value="local" />
-					<span class="t">On-device <em id="local-tag">download</em></span>
-					<span class="d">LFM3&nbsp;1.7B runs inside this tab, no key and no server. One-time <b id="local-size">750&nbsp;MB</b> download from Hugging Face, kept in this browser. Slow and basic: expect simple tasks only.</span></label>
+<section id="settings" class="hidden" aria-labelledby="dlg-title">
+	<form id="settings-form" autocomplete="off">
+		<div class="set-top">
+			<div class="dlg-head">
+				<div><h2 id="dlg-title">Settings</h2><p id="dlg-sub">Stored in this browser only</p></div>
 			</div>
-		</fieldset>
-		<div class="field" id="key-field">
-			<span class="lbl">OpenRouter</span>
-			<p id="or-status" class="or-status hidden"></p>
-			<button type="button" id="or-connect" class="btn primary full">Connect OpenRouter</button>
-			<small>One click, no key to copy: you sign in on openrouter.ai and it hands this page a key labelled <code>bayang</code>, capped at <b>$0.01</b> and expiring in <b>7 days</b>. Free models need no credit, so that cap is plenty; if the key ever leaks it cannot spend and dies on its own. Revoke it any time from <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">openrouter.ai/settings/keys</a>.</small>
-			<div class="or-alt">
-				<label class="lbl" for="set-key">Or paste an API key</label>
-				<div class="key-row">
-					<input id="set-key" type="password" placeholder="sk-or-v1-…" spellcheck="false" autocapitalize="off" autocomplete="off" />
-					<button type="button" id="set-eye" class="icon-btn" title="Show or hide the key" aria-label="Show or hide the key"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button>
-				</div>
-				<small>Kept in <code>localStorage</code> and sent only to OpenRouter.</small>
-				<button type="button" id="or-headless" class="linkish">On a browser where the redirect cannot come back? Get a code to paste instead</button>
-				<div id="or-paste-row" class="hidden">
-					<div class="key-row">
-						<input id="or-paste" type="text" placeholder="Paste the authorization code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Authorization code" />
+			<nav class="set-nav" id="set-nav" role="tablist" aria-label="Settings categories">
+				<button type="button" role="tab" data-tab="model" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span>Model</span></button>
+				<button type="button" role="tab" data-tab="network" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Network</span></button>
+				<button type="button" role="tab" data-tab="storage" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>Storage</span></button>
+			</nav>
+		</div>
+		<div class="set-body">
+			<div class="set-panel" id="panel-model" data-panel="model" role="tabpanel">
+				<h3>Model</h3><p class="set-lead">Where your agent thinks: a hosted OpenRouter model or one that runs inside this tab.</p>
+				<fieldset class="field" id="src-field">
+					<legend>Source</legend>
+					<div class="opts">
+						<label class="opt"><input type="radio" name="src" value="openrouter" />
+							<span class="t">OpenRouter <em>hosted</em></span>
+							<span class="d">Use your own OpenRouter key. Free models cost nothing and are far stronger than the on-device one.</span></label>
+						<label class="opt"><input type="radio" name="src" value="local" />
+							<span class="t">On-device <em id="local-tag">download</em></span>
+							<span class="d">LFM3&nbsp;1.7B runs inside this tab, no key and no server. One-time <b id="local-size">750&nbsp;MB</b> download from Hugging Face, kept in this browser. Slow and basic: expect simple tasks only.</span></label>
 					</div>
-					<button type="button" id="or-paste-go" class="btn">Use this code</button>
+				</fieldset>
+				<div class="field" id="key-field">
+					<span class="lbl">OpenRouter</span>
+					<p id="or-status" class="or-status hidden"></p>
+					<button type="button" id="or-connect" class="btn primary full">Connect OpenRouter</button>
+					<small>One click, no key to copy: you sign in on openrouter.ai and it hands this page a key labelled <code>bayang</code>, capped at <b>$0.01</b> and expiring in <b>7 days</b>. Free models need no credit, so that cap is plenty; if the key ever leaks it cannot spend and dies on its own. Revoke it any time from <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">openrouter.ai/settings/keys</a>.</small>
+					<div class="or-alt">
+						<label class="lbl" for="set-key">Or paste an API key</label>
+						<div class="key-row">
+							<input id="set-key" type="password" placeholder="sk-or-v1-…" spellcheck="false" autocapitalize="off" autocomplete="off" />
+							<button type="button" id="set-eye" class="icon-btn" title="Show or hide the key" aria-label="Show or hide the key"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button>
+						</div>
+						<small>Kept in <code>localStorage</code> and sent only to OpenRouter.</small>
+						<button type="button" id="or-headless" class="linkish">On a browser where the redirect cannot come back? Get a code to paste instead</button>
+						<div id="or-paste-row" class="hidden">
+							<div class="key-row">
+								<input id="or-paste" type="text" placeholder="Paste the authorization code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Authorization code" />
+							</div>
+							<button type="button" id="or-paste-go" class="btn">Use this code</button>
+						</div>
+					</div>
+				</div>
+				<div class="field hidden" id="local-field">
+					<span class="lbl">On-device model</span>
+					<div class="dz">
+						<div><b id="local-state">Not downloaded yet</b><small>The guest can only reach the on-device model, nothing else on the internet. Best on a desktop browser with a GPU (it is 8-10x faster than the CPU path); needs about 2&nbsp;GB of free memory.</small></div>
+						<button type="button" id="local-remove" class="btn danger hidden">Remove</button>
+					</div>
 				</div>
 			</div>
-		</div>
-		<div class="field hidden" id="local-field">
-			<span class="lbl">On-device model</span>
-			<div class="dz">
-				<div><b id="local-state">Not downloaded yet</b><small>The guest can only reach the on-device model, nothing else on the internet. Best on a desktop browser with a GPU (it is 8-10x faster than the CPU path); needs about 2&nbsp;GB of free memory.</small></div>
-				<button type="button" id="local-remove" class="btn danger hidden">Remove</button>
+			<div class="set-panel hidden" id="panel-network" data-panel="network" role="tabpanel">
+				<h3>Network</h3><p class="set-lead">What the guest Linux machine can reach on the internet.</p>
+				<p class="field-note hidden" id="net-local-note"><small>The on-device model needs no network, so the guest has none. Switch the model back to OpenRouter to change this.</small></p>
+				<fieldset class="field" id="net-field">
+					<legend>Connection</legend>
+					<div class="opts">
+						<label class="opt"><input type="radio" name="net" value="fetch" />
+							<span class="t">Direct <em>default</em></span>
+							<span class="d">No proxy at all. The guest reaches OpenRouter through this page's own <code>fetch()</code>, and nothing else on the internet.</span></label>
+						<label class="opt"><input type="radio" name="net" value="custom" />
+							<span class="t">Custom Wisp server</span>
+							<span class="d">Bring your own proxy URL.</span></label>
+					</div>
+					<div class="wisp-row">
+						<input id="set-wisp" type="text" placeholder="wss://your-wisp.example/" spellcheck="false" autocapitalize="off" aria-label="Custom Wisp URL" />
+						<button type="button" id="wisp-local" class="btn small" title="Fill in a Wisp server on this machine">On this machine</button>
+					</div>
+					<div class="field-note hidden" id="wisp-help">
+						<small>Run this on your own machine and keep <code>ws://127.0.0.1:5001</code> above: the whole internet opens up for the guest (<code>git clone</code>, <code>curl</code>, <code>apk add</code>), through your own connection.</small>
+						<div class="code"><div class="code-head"><span>sh · your machine</span><button class="copy" type="button" data-code="npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre>npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE</pre></div>
+						<small>Needs Chrome or Chromium: the page asks once to "access other apps and services on this device" and cannot connect until you allow it. Firefox and Safari block this on purpose.</small>
+					</div>
+				</fieldset>
 			</div>
-		</div>
-		<fieldset class="field" id="net-field">
-			<legend>Guest network</legend>
-			<div class="opts">
-				<label class="opt"><input type="radio" name="net" value="fetch" />
-					<span class="t">Direct <em>default</em></span>
-					<span class="d">No proxy at all. The guest reaches OpenRouter through this page's own <code>fetch()</code>, and nothing else on the internet.</span></label>
-				<label class="opt"><input type="radio" name="net" value="custom" />
-					<span class="t">Custom Wisp server</span>
-					<span class="d">Bring your own proxy URL.</span></label>
-			</div>
-			<div class="wisp-row">
-				<input id="set-wisp" type="text" placeholder="wss://your-wisp.example/" spellcheck="false" autocapitalize="off" aria-label="Custom Wisp URL" />
-				<button type="button" id="wisp-local" class="btn small" title="Fill in a Wisp server on this machine">On this machine</button>
-			</div>
-			<div class="field-note hidden" id="wisp-help">
-				<small>Run this on your own machine and keep <code>ws://127.0.0.1:5001</code> above: the whole internet opens up for the guest (<code>git clone</code>, <code>curl</code>, <code>apk add</code>), through your own connection.</small>
-				<div class="code"><div class="code-head"><span>sh · your machine</span><button class="copy" type="button" data-code="npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre>npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE</pre></div>
-				<small>Needs Chrome or Chromium: the page asks once to "access other apps and services on this device" and cannot connect until you allow it. Firefox and Safari block this on purpose.</small>
-			</div>
-		</fieldset>
-		<div class="field">
-			<span class="lbl">Guest disk</span>
-			<div class="dz">
-				<div><b>Reset disk</b><small>Wipe the guest's files and boot a clean machine. Your key and settings stay.</small></div>
-				<button type="button" id="reset" class="btn danger">Reset</button>
+			<div class="set-panel hidden" id="panel-storage" data-panel="storage" role="tabpanel">
+				<h3>Storage</h3><p class="set-lead">Files the guest keeps in this browser.</p>
+				<div class="field">
+					<span class="lbl">Guest disk</span>
+					<div class="dz">
+						<div><b>Reset disk</b><small>Wipe the guest's files and boot a clean machine. Your key and settings stay.</small></div>
+						<button type="button" id="reset" class="btn danger">Reset</button>
+					</div>
+				</div>
 			</div>
 		</div>
 		<div class="actions">
@@ -187,7 +207,7 @@
 			<button type="submit" id="set-save" class="btn primary">Save &amp; restart</button>
 		</div>
 	</form>
-</dialog>
+</section>
 
 <div id="toast" role="status" aria-live="polite"></div>
 

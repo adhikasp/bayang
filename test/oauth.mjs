@@ -72,7 +72,7 @@ try {
 		await installEndpoints(ctx);
 		const page = await open(ctx);
 		const seen = trackUrls(page);
-		await page.waitForSelector("dialog#settings[open]", { timeout: 20000 });
+		await page.waitForSelector("#settings[open]", { timeout: 20000 });
 		ok(await page.isVisible("#or-connect"), "first run offers Connect OpenRouter");
 		ok(await page.isVisible("#set-key"), "the paste-a-key field is still there");
 
@@ -110,7 +110,7 @@ try {
 		// the header and Playwright would refuse to click through it.
 		await page.waitForLoadState("domcontentloaded");
 		await page.evaluate(() => document.getElementById("settings-btn").click());
-		await page.waitForSelector("dialog#settings[open]", { timeout: 20000 });
+		await page.waitForSelector("#settings[open]", { timeout: 20000 });
 		await page.waitForFunction(() => /Key ready/.test(document.querySelector("#or-status")?.textContent || ""), { timeout: 30000 });
 		const line = await page.textContent("#or-status");
 		ok(/\$0\.01 of \$0\.01 left/.test(line), "settings reports the cap left", line);
@@ -125,10 +125,10 @@ try {
 		const ctx = await context();
 		await installEndpoints(ctx);
 		const page = await open(ctx);
-		await page.waitForSelector("dialog#settings[open]", { timeout: 20000 });
+		await page.waitForSelector("#settings[open]", { timeout: 20000 });
 		await page.click("#or-connect");
 		await page.waitForFunction(() => /declined|denied|error/.test(document.querySelector("#or-status")?.textContent || ""), { timeout: 60000 });
-		await page.waitForSelector("dialog#settings[open]", { timeout: 20000 });
+		await page.waitForSelector("#settings[open]", { timeout: 20000 });
 		const err = await page.textContent("#or-status");
 		ok(/access_denied/.test(err), "a declined authorization is reported", err);
 		ok(!(await savedSettings(page)).key, "and no key is saved");
@@ -142,7 +142,7 @@ try {
 		const ctx = await context();
 		await installEndpoints(ctx);
 		const page = await open(ctx);
-		await page.waitForSelector("dialog#settings[open]", { timeout: 20000 });
+		await page.waitForSelector("#settings[open]", { timeout: 20000 });
 		const before = mock.state.exchanges.length;
 		await page.click("#or-connect");
 		await page.waitForFunction(() => /does not belong/.test(document.querySelector("#or-status")?.textContent || ""), { timeout: 60000 });
@@ -157,7 +157,7 @@ try {
 		const ctx = await context();
 		await installEndpoints(ctx);
 		const page = await open(ctx);
-		await page.waitForSelector("dialog#settings[open]", { timeout: 20000 });
+		await page.waitForSelector("#settings[open]", { timeout: 20000 });
 		const before = mock.state.exchanges.length;
 		mock.state.denyExchange = { status: 403, message: "Invalid code or code_verifier" };
 		await page.click("#or-connect");
@@ -176,7 +176,7 @@ try {
 		const ctx = await context();
 		await installEndpoints(ctx);
 		const page = await open(ctx);
-		await page.waitForSelector("dialog#settings[open]", { timeout: 20000 });
+		await page.waitForSelector("#settings[open]", { timeout: 20000 });
 		await page.click("#or-headless");
 		await page.waitForSelector("#or-paste-row:not(.hidden)", { timeout: 20000 });
 		const code = [...mock.state.codes.keys()].at(-1);
