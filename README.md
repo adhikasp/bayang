@@ -97,8 +97,8 @@ turned off: with thinking on, the model spent the entire token budget in
 `reasoning_content` and never called a tool.
 
 `npm run test:local` serves `dist/` with the COOP/COEP headers the kernel needs (8792)
-and drives the whole path — download, cache, boot, one turn, cached reload — against
-a profile of its own.
+and drives the whole path — download, cache, boot, one turn, cached reload — with a
+profile of its own. The first run downloads 750 MB; pass `PROFILE=…` to reuse one.
 
 ## Connecting OpenRouter
 
