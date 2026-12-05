@@ -1,3 +1,4 @@
+import { newSeededContext } from './seed.mjs';
 import { chromium, devices } from 'playwright-core';
 const EXE = process.env.CHROME_PATH || chromium.executablePath();
 const URL = process.env.APP_URL || 'http://127.0.0.1:8791/';
@@ -5,7 +6,7 @@ const URL = process.env.APP_URL || 'http://127.0.0.1:8791/';
 const browser = await chromium.launch({ executablePath: EXE, headless: true, args: ['--no-sandbox'] });
 
 async function probe(label, opts) {
-  const ctx = await browser.newContext({ ...opts });
+  const ctx = await newSeededContext(browser, { ...opts });
   const page = await ctx.newPage();
   await page.goto(URL, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#boot .card', { timeout: 20000 });

@@ -1,104 +1,111 @@
 # unkernel-kelir
 
-A real Linux box, in a browser tab, running the [kelir](https://github.com/adhikasp/kelir)
-agent harness **inside the guest**. You type into a chat; the agent answers, runs
-bash, edits files, installs packages — all inside a wasm Linux VM on your own
-machine. The disk lives in OPFS, so it survives reloads.
+A full AI agent running entirely in your browser: the [kelir](https://github.com/adhikasp/kelir)
+agent harness, with its own sandboxed Linux machine inside the tab. You type into a chat; the agent answers, runs
+bash, edits files — all inside a wasm Linux VM on your own machine. The disk
+persists in the browser, so it survives reloads.
 
-Nothing of the agent runs on the server. The Node process only serves files,
-hands the page its config, and proxies the guest's TCP.
+**There is no server.** `npm run build` produces `dist/`, a folder of static
+files: serve it with nginx, Caddy, `python3 -m http.server`, GitHub Pages, anything.
+Your OpenRouter key is typed into the page and kept in your browser's
+`localStorage`; it is only ever sent to OpenRouter.
 
 ```
 browser tab
-├─ unkernel (wasm) ── Alpine Linux ── kelir ── tools ── bash, git, curl, apk
-│                                   └── OpenRouter (LLM calls)
-├─ OPFS disk ──────── /home/user survives reloads
-└─ Wisp WebSocket ─── guest TCP ──► server ──► internet
+├─ unkernel (wasm) ── Alpine (our baked image: bash git curl kelir) ── tools
+│                                   └── OpenRouter, via one of:
+│                                        · direct   the page's own fetch()      (default)
+│                                        · Wisp     a WebSocket TCP proxy URL
+└─ browser disk ────── /home/user survives reloads
 ```
 
-## How it works
+## Network modes (Settings → Guest network)
 
-| Piece | What it does |
-|---|---|
-| `server.mjs` | Static files (`/`, `/sdk/` unkernel dist, `/assets/` the guest binaries) with COOP/COEP/CORP for cross-origin isolation; `GET /api/config` returns the OpenRouter key, a default model and the list of free tool-capable models; `GET /api/health`; `/wisp/` is the WebSocket the guest's TCP rides on, restricted to same-origin. |
-| `public/index.html` | Chat UI (header, model picker, transcript, composer). Mobile-first: the composer is pinned to `visualViewport` so the on-screen keyboard can't push it off. |
-| `public/app.mjs` | Boots the kernel (`createKernel({ worker: true, distro, memoryMiB: 2048, disks: [opfs], net: wisp })`), provisions the guest once (`apk add bash git curl`, install kelir into `~/.local/bin`), then for each message runs `kelir run --json …` inside the VM and renders its NDJSON event log: agent text, then each tool call as a collapsed one-line row, in the order they happened. |
-| `public/assets/alpine.erofs` | Alpine image from the unkernel release. |
-| `public/assets/kelir` | Static **aarch64** kelir binary (the wasm guest is ARM64). |
+| Mode | What the guest can reach | How |
+|---|---|---|
+| **Direct (fetch)**, default | OpenRouter only | `public/net-fetch.mjs`: a custom unkernel `NetBackend`. The guest speaks plain HTTP to `openrouter.ai` (`KELIR_BASE_URL=http://openrouter.ai/api/v1`); the backend parses that request (POST bodies, chunked uploads), replays it with the page's `fetch()` and streams the response back (SSE works). No proxy, no third party. The kernel runs on the page's thread with an IndexedDB disk, because a worker can only build network *specs*, not objects. |
+| **Public Wisp** | the whole internet (`git clone`, `curl`, `apk`) | `wss://wisp.mercurywork.shop/`, MercuryWorkshop's public **demo** server (500 kB/s per IP, "don't use it for public-facing sites"). It sees which hosts the guest connects to, not HTTPS contents. Kernel in a worker, OPFS disk. |
+| **Custom Wisp URL** | the whole internet | any [Wisp](https://github.com/MercuryWorkshop/wisp-protocol) server you run. |
 
-The agent's state is real state: files it writes persist in the OPFS disk, so a
-follow-up message can `cat` what the previous one wrote. "reset disk" wipes it.
+unkernel's own `wss://wisp.unkernel.dev:6680/` is origin-allowlisted (404 to anyone
+else); to use it, ask its author to allowlist your origin.
 
-## Requirements
-
-- Node ≥ 20 (tested on 26).
-- A browser with `SharedArrayBuffer` (Chrome/Edge/Firefox with cross-origin
-  isolation — the server sets the headers). Safari is untested.
-- An OpenRouter API key. Free models are the default target; `stealth/tinsel-alpha`
-  is a free, tool-capable model that works when the `:free` pool is rate-limited.
-
-## Run it
+## Build
 
 ```bash
 npm install
-cp .env.example .env        # add OPENROUTER_API_KEY
-npm run assets              # fetches alpine.erofs; KELIR_BIN=… installs a kelir build
-npm start                   # http://127.0.0.1:8791
+KELIR_BIN=/path/to/static-aarch64-kelir npm run build     # kelir binary is cached in vendor/ after the first time
 ```
 
-First boot takes a few seconds (kernel + `apk add`); after that the guest disk is
-reused and boot is ~0.5 s. Ask it `uname -a`, `df -h`, or to write and run a script.
+`npm run build` (scripts/build.mjs) does:
+
+1. fetches the stock `alpine.erofs` of the matching unkernel release into `vendor/`;
+2. **bakes our own image** (`image/`): in Docker it unpacks the stock image, installs
+   `bash git curl` (aarch64) with apk, drops `kelir` into `/usr/local/bin`, and repacks
+   a zstd erofs labelled `kwroot` → `dist/assets/image.erofs` (~14 MB). Re-baked only when
+   an input changes; `FORCE=1` redoes it, `IMAGE_PACKAGES="bash git curl jq"` adds packages;
+3. copies the page (`public/`) and the unkernel SDK (`node_modules/unkernel/dist` → `dist/sdk/`).
+
+Needs Docker for the image bake (the toolbox compiles erofs-utils with zstd, which Alpine's build lacks).
 
 ### Getting a kelir binary
 
-The guest is `aarch64-unknown-linux-musl`. Build one from the kelir source:
+The guest is `aarch64-unknown-linux-musl`:
 
 ```bash
 cargo +nightly zigbuild --release --target aarch64-unknown-linux-musl
-cp target/aarch64-unknown-linux-musl/release/kelir public/assets/kelir
+KELIR_BIN=target/aarch64-unknown-linux-musl/release/kelir npm run build
 ```
 
-Then `POST`/reload — the guest copies the binary into `~/.local/bin` on first boot.
-
-### Exposing it
-
-Keep it on loopback (`HOST=127.0.0.1`) and publish it over a private network:
+## Serve
 
 ```bash
-tailscale serve --bg --https=8446 http://127.0.0.1:8791
+python3 -m http.server 8791 --directory dist     # or: npm run serve
 ```
 
-**This serves a page that holds your API key and a TCP proxy** (`/wisp/`). Never
-put it on the public internet, and restrict it to devices you trust.
+Any static server works, with two accommodations built into the page:
+
+- **No `Range` support** (python's server): the page downloads the 14 MB image once and
+  hands the kernel a `blob:` URL. nginx/Caddy serve it lazily with Range.
+- **No COOP/COEP headers** (python, GitHub Pages): a service worker (`coi-sw.js`) adds them and the
+  page reloads once. This needs HTTPS or `localhost`; over plain `http://<lan-ip>` the kernel runs
+  without cross-origin isolation (one CPU) and OPFS is unavailable, so use HTTPS.
+
+Hosts that already send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
+skip the service worker.
 
 ## Tests
 
-Headless Chromium (playwright-core) drives the real page:
+Headless Chromium (playwright-core) drives the built site. They need a working
+`OPENROUTER_API_KEY` (env or `.env`) and spend a turn each.
 
 ```bash
-npx playwright-core install chromium     # once
-APP_URL=http://127.0.0.1:8791/ npm run test:ui        # ordering, collapsed calls, markdown
-APP_URL=… npm run test:mobile                          # 320 / 390 / 412 px, keyboard shrink, boot card
-APP_URL=… npm run test:run                             # a bash turn on two phone widths
+node test/net-fetch.test.mjs                         # unit: the fetch backend, no network
+APP_URL=http://127.0.0.1:8791/ node test/e2e.mjs     # boot + one agent turn (NET=fetch|mercury|custom)
+APP_URL=… node test/e2e-extra.mjs                    # key dialog, persistence across reload, main-thread stalls
+APP_URL=… npm run test:mobile                        # 320 / 390 / 412 px, keyboard shrink
+APP_URL=… npm run test:ui                            # transcript ordering, collapsed calls, markdown
+APP_URL=… node test/shots.mjs <label>                # design review: boot, empty, chat, settings × desktop/mobile (SCHEME=light too)
 ```
-
-They need a working `OPENROUTER_API_KEY`; each boots the VM and spends a turn.
 
 ## Notes and limits
 
-- **Free models are flaky.** `:free` models are frequently 429 (`free-models-per-day`); the picker lists them anyway, and a turn that fails says so in the transcript. Pick a working model or wait.
-- **`/api/config` hands out the key.** That is the point (the guest needs it) and the reason this stays private. If you want it public later, swap that endpoint for a server-side proxy that streams OpenRouter responses and never exposes the key — the app expects `cfg.key`, so that is the one place to change.
-- **One tab, one VM.** A second tab boots its own kernel and its own OPFS disk generation; they do not share state.
-- **Mobile**: iOS Safari is not tested through the boot path (wasm + OPFS + cross-origin isolation); Chrome on Android works.
-- Licences of the bundled pieces: unkernel is MIT + GPL-2.0-only (its Alpine image), wisp-js LGPL-3.0-or-later, kelir MIT. Rebuild `public/assets` yourself if you redistribute.
+- **Direct mode reaches OpenRouter only.** `git clone`, `curl https://…` and `apk add` fail with "could not resolve host". Use a Wisp mode for those, or add CORS-friendly hosts to `FETCH_HOSTS` in `app.mjs` (plain-HTTP requests to them get replayed over `fetch()`, GET and POST).
+- **Free models are flaky**: `:free` models often answer 429; the picker lists them anyway and a failed turn says so.
+- **Your key is in the page.** Anything running on the same origin (including the guest's code, which is yours) can read `localStorage`. Do not host this page next to untrusted apps.
+- **One tab, one VM.** Another tab boots its own kernel; direct mode's IndexedDB disk is single-tab.
+- **Mobile**: iOS Safari is untested through the boot path; Chrome on Android works.
+- Licences: unkernel is MIT + GPL-2.0-only (its Alpine image), kelir MIT.
 
 ## Layout
 
 ```
-server.mjs              static + /api/config + /wisp
-public/index.html       chat UI
-public/app.mjs          kernel boot, guest provisioning, kelir NDJSON → transcript
-public/assets/          alpine.erofs, kelir
-scripts/fetch-assets.mjs
-test/                   playwright drivers
+public/index.html       markup: header, hero + suggestions, composer, settings dialog, SVG sprite
+public/style.css        the design system: tokens, dark/light, motion, components
+public/app.mjs          settings, kernel boot, kelir NDJSON → transcript, syntax highlighting
+public/net-fetch.mjs    the fetch()-based NetBackend
+public/coi-sw.js        service worker that adds cross-origin isolation on dumb hosts
+image/                  Dockerfile + bake.sh: the guest image
+scripts/build.mjs       build → dist/
+test/                   unit test + playwright drivers
 ```

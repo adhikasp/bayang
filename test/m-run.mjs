@@ -1,10 +1,11 @@
+import { newSeededContext } from './seed.mjs';
 import { chromium, devices } from 'playwright-core';
 const EXE = process.env.CHROME_PATH || chromium.executablePath();
 const URL = process.env.APP_URL || 'http://127.0.0.1:8791/';
 const browser = await chromium.launch({ executablePath: EXE, headless: true, args: ['--no-sandbox'] });
 
 for (const [label, opts] of [['iphone13', devices['iPhone 13']], ['narrow320', { viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }]]) {
-  const ctx = await browser.newContext({ ...opts });
+  const ctx = await newSeededContext(browser, { ...opts });
   const page = await ctx.newPage();
   await page.goto(URL, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.querySelector('#status')?.className === 'ok', { timeout: 240000 });

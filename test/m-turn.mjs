@@ -1,9 +1,10 @@
+import { newSeededContext } from './seed.mjs';
 import { chromium, devices } from 'playwright-core';
 const EXE = process.env.CHROME_PATH || chromium.executablePath();
 const URL = process.env.APP_URL || 'http://127.0.0.1:8791/';
 
 const browser = await chromium.launch({ executablePath: EXE, headless: true, args: ['--no-sandbox'] });
-const ctx = await browser.newContext({ ...devices['iPhone 13'] });
+const ctx = await newSeededContext(browser, { ...devices['iPhone 13'] });
 const page = await ctx.newPage();
 await page.goto(URL, { waitUntil: 'domcontentloaded' });
 await page.waitForSelector('#boot .card');
