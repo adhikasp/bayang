@@ -66,14 +66,6 @@
 
 </header>
 
-<div id="net-banner" class="hidden" role="status">
-	<svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg>
-	<span id="net-banner-text"></span>
-	<code id="net-banner-cmd" class="hidden">npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE</code>
-	<button type="button" id="net-banner-go" class="btn small">Allow &amp; retry</button>
-	<button type="button" id="net-banner-x" class="icon-btn" aria-label="Dismiss"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
-</div>
-
 <main id="main">
 	<div class="wrap" id="log">
 		<section id="empty">
@@ -124,34 +116,63 @@
 			<svg class="mark" aria-hidden="true"><use href="#logo"/></svg>
 			<div><h2 id="dlg-title">Settings</h2><p id="dlg-sub">Stored in this browser only</p></div>
 		</div>
-		<div class="field">
-			<label class="lbl" for="set-key">OpenRouter API key</label>
-			<div class="key-row">
-				<input id="set-key" type="password" placeholder="sk-or-v1-…" spellcheck="false" autocapitalize="off" autocomplete="off" />
-				<button type="button" id="set-eye" class="icon-btn" title="Show or hide the key" aria-label="Show or hide the key"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button>
+		<fieldset class="field" id="src-field">
+			<legend>Model</legend>
+			<div class="opts">
+				<label class="opt"><input type="radio" name="src" value="openrouter" />
+					<span class="t">OpenRouter <em>hosted</em></span>
+					<span class="d">Use your own OpenRouter key. Free models cost nothing and are far stronger than the on-device one.</span></label>
+				<label class="opt"><input type="radio" name="src" value="local" />
+					<span class="t">On-device <em id="local-tag">download</em></span>
+					<span class="d">LFM3&nbsp;1.7B runs inside this tab, no key and no server. One-time <b id="local-size">750&nbsp;MB</b> download from Hugging Face, kept in this browser. Slow and basic: expect simple tasks only.</span></label>
 			</div>
-			<small>Kept in <code>localStorage</code> and sent only to OpenRouter. Free models cost nothing: get a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">openrouter.ai/keys</a>.</small>
+		</fieldset>
+		<div class="field" id="key-field">
+			<span class="lbl">OpenRouter</span>
+			<p id="or-status" class="or-status hidden"></p>
+			<button type="button" id="or-connect" class="btn primary full">Connect OpenRouter</button>
+			<small>One click, no key to copy: you sign in on openrouter.ai and it hands this page a key labelled <code>bayang</code>, capped at <b>$0.01</b> and expiring in <b>7 days</b>. Free models need no credit, so that cap is plenty; if the key ever leaks it cannot spend and dies on its own. Revoke it any time from <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">openrouter.ai/settings/keys</a>.</small>
+			<div class="or-alt">
+				<label class="lbl" for="set-key">Or paste an API key</label>
+				<div class="key-row">
+					<input id="set-key" type="password" placeholder="sk-or-v1-…" spellcheck="false" autocapitalize="off" autocomplete="off" />
+					<button type="button" id="set-eye" class="icon-btn" title="Show or hide the key" aria-label="Show or hide the key"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button>
+				</div>
+				<small>Kept in <code>localStorage</code> and sent only to OpenRouter.</small>
+				<button type="button" id="or-headless" class="linkish">On a browser where the redirect cannot come back? Get a code to paste instead</button>
+				<div id="or-paste-row" class="hidden">
+					<div class="key-row">
+						<input id="or-paste" type="text" placeholder="Paste the authorization code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Authorization code" />
+					</div>
+					<button type="button" id="or-paste-go" class="btn">Use this code</button>
+				</div>
+			</div>
 		</div>
-		<fieldset class="field">
+		<div class="field hidden" id="local-field">
+			<span class="lbl">On-device model</span>
+			<div class="dz">
+				<div><b id="local-state">Not downloaded yet</b><small>The guest can only reach the on-device model, nothing else on the internet. Best on a desktop browser with a GPU (it is 8-10x faster than the CPU path); needs about 2&nbsp;GB of free memory.</small></div>
+				<button type="button" id="local-remove" class="btn danger hidden">Remove</button>
+			</div>
+		</div>
+		<fieldset class="field" id="net-field">
 			<legend>Guest network</legend>
 			<div class="opts">
 				<label class="opt"><input type="radio" name="net" value="fetch" />
 					<span class="t">Direct <em>default</em></span>
 					<span class="d">No proxy at all. The guest reaches OpenRouter through this page's own <code>fetch()</code>, and nothing else on the internet.</span></label>
-				<label class="opt"><input type="radio" name="net" value="local" />
-					<span class="t">On this machine <em>one command</em></span>
-					<span class="d">Run one line in a terminal on the machine you are sitting at, and the guest gets the whole internet through it: <code>curl</code>, <code>git clone</code>, <code>apk add</code>. Chrome or Chromium only, and it asks once for permission.</span></label>
 				<label class="opt"><input type="radio" name="net" value="custom" />
 					<span class="t">Custom Wisp server</span>
-					<span class="d">A Wisp server somewhere else, by URL.</span></label>
+					<span class="d">Bring your own proxy URL.</span></label>
+			</div>
+			<div class="wisp-row">
+				<input id="set-wisp" type="text" placeholder="wss://your-wisp.example/" spellcheck="false" autocapitalize="off" aria-label="Custom Wisp URL" />
+				<button type="button" id="wisp-local" class="btn small" title="Fill in a Wisp server on this machine">On this machine</button>
 			</div>
 			<div class="field-note hidden" id="wisp-help">
-				<small>In a terminal on your own machine:</small>
+				<small>Run this on your own machine and keep <code>ws://127.0.0.1:5001</code> above: the whole internet opens up for the guest (<code>git clone</code>, <code>curl</code>, <code>apk add</code>), through your own connection.</small>
 				<div class="code"><div class="code-head"><span>sh · your machine</span><button class="copy" type="button" data-code="npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre>npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE</pre></div>
-				<small>The page then connects to <code>ws://127.0.0.1:5001</code>. Chrome asks once whether the page may “access other apps and services on this device”: allow it, or the guest stays offline. Firefox and Safari block this on purpose and cannot use this mode.</small>
-			</div>
-			<div class="hidden" id="wisp-custom">
-				<input id="set-wisp" type="text" placeholder="wss://your-wisp.example/" spellcheck="false" autocapitalize="off" aria-label="Custom Wisp URL" />
+				<small>Needs Chrome or Chromium: the page asks once to "access other apps and services on this device" and cannot connect until you allow it. Firefox and Safari block this on purpose.</small>
 			</div>
 		</fieldset>
 		<div class="field">

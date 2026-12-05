@@ -11,3 +11,6 @@ vendor/
 
 # Design-review screenshots (test/shots.mjs, live-shots.mjs, shots2.mjs)
 test/shots/
+
+# Throwaway benching harnesses (scratch-bench/): not part of the app.
+scratch-bench/
