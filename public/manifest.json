@@ -1,5 +1,4 @@
 {
-  "id": "/",
   "name": "bayang — an agent in your browser",
   "short_name": "bayang",
   "description": "A full AI agent with its own sandboxed Linux machine, running entirely in your browser. No server, nothing to install.",

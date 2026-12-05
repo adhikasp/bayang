@@ -140,12 +140,39 @@ Any static server works, with two accommodations built into the page:
 
 - **No `Range` support** (python's server): the page downloads the 14 MB image once and
   hands the kernel a `blob:` URL. nginx/Caddy serve it lazily with Range.
-- **No COOP/COEP headers** (python, GitHub Pages): a service worker (`coi-sw.js`) adds them and the
+- **No COOP/COEP headers** (python, GitHub Pages): a service worker (`sw.js`) adds them and the
   page reloads once. This needs HTTPS or `localhost`; over plain `http://<lan-ip>` the kernel runs
   without cross-origin isolation (one CPU) and OPFS is unavailable, so use HTTPS.
 
-Hosts that already send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`
-skip the service worker.
+The worker registers on every host, because it also carries the Android share target and the
+notification click handler; where the server already sends the headers it simply passes responses
+through and no reload happens.
+
+## Install, share, and the phone
+
+The page is a PWA: `manifest.json` + `sw.js` make it installable and give
+Chrome on Android a share target. Installed or not, it also gets:
+
+- **Share into a chat.** Sharing a page or a file from Android lands in a draft:
+  `sw.js` stores the multipart POST at `/share` in IndexedDB and redirects to
+  `/?share=<id>`; after boot the page turns it into a message, saves any files to
+  `~/uploads/` and leaves their paths in the text.
+- **The screen stays awake during a turn** (Screen Wake Lock), released at the end
+  and re-taken when the tab comes back. A 55 s on-device turn outlives a phone's
+  screen timeout otherwise.
+- **A notification and a badge when a turn ends in a background tab.** Permission
+  is asked once, from the first send. Android only shows it for the installed app.
+- **Paste, drop or dictate.** Pasting an image (or dropping any file) on the
+  composer writes it into the guest and appends `[attached: /home/user/uploads/…]`
+  to the message. The mic button appends Web Speech dictation where the browser
+  has it (Chrome).
+- **Storage that survives pressure.** Settings → Machine shows usage from
+  `navigator.storage.estimate()` and a *Keep my disks* button (`persist()`, also
+  requested quietly on the first send). **Export home** downloads `/home/user` as
+  a `.tar.gz`; **Import home** extracts one back into the active machine.
+
+Conversation switches and New chat cross-fade through the View Transitions API,
+and fall back to an instant swap under `prefers-reduced-motion`.
 
 ## Tests
 
@@ -160,6 +187,7 @@ APP_URL=… node test/e2e-extra.mjs                    # key dialog, persistence
 APP_URL=… npm run test:mobile                        # 320 / 390 / 412 px, keyboard shrink
 APP_URL=… npm run test:ui                            # transcript ordering, collapsed calls, markdown
 APP_URL=… node test/live-shots.mjs                  # mid-turn and end-of-turn screenshots from a real turn
+APP_URL=… npm run test:pwa                           # manifest/SW/share/export/import/drops, no model turn
 APP_URL=… node test/shots.mjs <label>                # design review: boot, empty, chat, settings × desktop/mobile (SCHEME=light too)
 ```
 
@@ -179,7 +207,9 @@ public/index.html       markup: header, hero + suggestions, composer, settings d
 public/style.css        the design system: tokens, dark/light, motion, components
 public/app.mjs          settings, kernel boot, kelir NDJSON → transcript, syntax highlighting
 public/net-fetch.mjs    the fetch()-based NetBackend
-public/coi-sw.js        service worker that adds cross-origin isolation on dumb hosts
+public/sw.js           service worker: cross-origin isolation + the share target + notifications
+public/manifest.json  installability, icons, the Android share target
+public/icons/          app icons (192/512, maskable, apple-touch)
 image/                  Dockerfile + bake.sh: the guest image
 scripts/build.mjs       build → dist/
 test/                   unit test + playwright drivers
