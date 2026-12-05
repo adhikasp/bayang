@@ -66,6 +66,14 @@
 
 </header>
 
+<div id="net-banner" class="hidden" role="status">
+	<svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg>
+	<span id="net-banner-text"></span>
+	<code id="net-banner-cmd" class="hidden">npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE</code>
+	<button type="button" id="net-banner-go" class="btn small">Allow &amp; retry</button>
+	<button type="button" id="net-banner-x" class="icon-btn" aria-label="Dismiss"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+</div>
+
 <main id="main">
 	<div class="wrap" id="log">
 		<section id="empty">
@@ -130,11 +138,21 @@
 				<label class="opt"><input type="radio" name="net" value="fetch" />
 					<span class="t">Direct <em>default</em></span>
 					<span class="d">No proxy at all. The guest reaches OpenRouter through this page's own <code>fetch()</code>, and nothing else on the internet.</span></label>
+				<label class="opt"><input type="radio" name="net" value="local" />
+					<span class="t">On this machine <em>one command</em></span>
+					<span class="d">Run one line in a terminal on the machine you are sitting at, and the guest gets the whole internet through it: <code>curl</code>, <code>git clone</code>, <code>apk add</code>. Chrome or Chromium only, and it asks once for permission.</span></label>
 				<label class="opt"><input type="radio" name="net" value="custom" />
 					<span class="t">Custom Wisp server</span>
-					<span class="d">Bring your own proxy URL.</span></label>
+					<span class="d">A Wisp server somewhere else, by URL.</span></label>
 			</div>
-			<input id="set-wisp" type="text" placeholder="wss://your-wisp.example/" spellcheck="false" autocapitalize="off" aria-label="Custom Wisp URL" />
+			<div class="field-note hidden" id="wisp-help">
+				<small>In a terminal on your own machine:</small>
+				<div class="code"><div class="code-head"><span>sh · your machine</span><button class="copy" type="button" data-code="npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><pre>npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE</pre></div>
+				<small>The page then connects to <code>ws://127.0.0.1:5001</code>. Chrome asks once whether the page may “access other apps and services on this device”: allow it, or the guest stays offline. Firefox and Safari block this on purpose and cannot use this mode.</small>
+			</div>
+			<div class="hidden" id="wisp-custom">
+				<input id="set-wisp" type="text" placeholder="wss://your-wisp.example/" spellcheck="false" autocapitalize="off" aria-label="Custom Wisp URL" />
+			</div>
 		</fieldset>
 		<div class="field">
 			<span class="lbl">Guest disk</span>

@@ -16,6 +16,7 @@ browser tab
 │                                   └── OpenRouter, via one of:
 │                                        · direct   the page's own fetch()      (default)
 │                                        · Wisp     a WebSocket TCP proxy URL
+│                                        · local    Wisp on 127.0.0.1:5001, one command
 └─ browser disk ────── /home/user survives reloads
 ```
 
@@ -25,6 +26,7 @@ browser tab
 |---|---|---|
 | **Direct (fetch)**, default | OpenRouter only | `public/net-fetch.mjs`: a custom unkernel `NetBackend`. The guest speaks plain HTTP to `openrouter.ai` (`KELIR_BASE_URL=http://openrouter.ai/api/v1`); the backend parses that request (POST bodies, chunked uploads), replays it with the page's `fetch()` and streams the response back (SSE works). No proxy, no third party. The kernel runs on the page's thread with an IndexedDB disk, because a worker can only build network *specs*, not objects. |
 | **Custom Wisp URL** | the whole internet | any [Wisp](https://github.com/MercuryWorkshop/wisp-protocol) server you run. |
+| **On this machine** (Chrome/Chromium) | the whole internet, over your own connection | the same Wisp server, run on the computer holding the browser: `npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE`, then the page uses `ws://127.0.0.1:5001`. Nothing to host, no third party. The page may only reach loopback after the browser's Local Network Access permission: Chrome asks once ("access other apps and services on this device") and the request waits until you allow it, so allow it when the banner under the header asks; Firefox and Safari block it outright. Pages served from localhost, the LAN or the tailnet are already trusted and get no prompt. |
 
 There is deliberately no preset for MercuryWorkshop's public demo Wisp server (it asks not to be used by public-facing sites). unkernel's own `wss://wisp.unkernel.dev:6680/` is origin-allowlisted (404 to anyone
 else); to use it, ask its author to allowlist your origin.
