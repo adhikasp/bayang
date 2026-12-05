@@ -36,6 +36,8 @@
 </defs>
 <symbol id="logo" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="url(#lg)"/><g transform="translate(7.4 4.2) scale(.36)"><path d="M24 2 C26 10 36 14 41 26 C45 38 45 54 41 62 L7 62 C3 54 3 38 7 26 C12 14 22 10 24 2 Z" fill="#2a1706" mask="url(#gm-s)"/></g></symbol>
 <symbol id="gunungan" viewBox="0 0 48 64"><path d="M24 2 C26 10 36 14 41 26 C45 38 45 54 41 62 L7 62 C3 54 3 38 7 26 C12 14 22 10 24 2 Z" style="fill:var(--puppet)" mask="url(#gm)"/><path d="M24 2 C26 10 36 14 41 26 C45 38 45 54 41 62 L7 62 C3 54 3 38 7 26 C12 14 22 10 24 2 Z" fill="none" style="stroke:var(--rim)" stroke-width=".7"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></symbol>
 <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
 <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></symbol>
@@ -57,6 +59,8 @@
 <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
 </svg>
 <header>
+	<button id="menu-btn" class="icon-btn" type="button" title="Conversations" aria-label="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
+	<button id="new-chat-top" class="icon-btn" type="button" title="New chat" aria-label="New chat"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
 	<button id="set-back" class="icon-btn hidden" type="button" title="Back to chat" aria-label="Back to chat"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
 	<div class="brand">
 		<svg class="mark" aria-hidden="true"><use href="#logo"/></svg>
@@ -67,6 +71,14 @@
 	<button id="settings-btn" class="icon-btn" title="Settings: API key and network" aria-label="Settings"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg></button>
 
 </header>
+
+<div id="drawer-scrim" class="drawer-scrim"></div>
+<aside id="drawer" class="drawer" aria-label="Conversations">
+	<div class="drawer-head">
+		<button id="new-chat" class="btn primary full" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> New chat</button>
+	</div>
+	<nav id="convo-list" class="convo-list" aria-label="Conversations"></nav>
+</aside>
 
 <main id="main">
 	<div class="wrap" id="log">
@@ -173,18 +185,11 @@
 					<span class="lbl">OpenCode Go</span>
 					<p id="go-status" class="or-status hidden"></p>
 					<div id="go-connected" class="or-actions hidden">
-						<button type="button" id="go-replace" class="btn small">Sign in again</button>
-						<button type="button" id="go-disconnect" class="btn small danger">Disconnect</button>
+						<button type="button" id="go-disconnect" class="btn small danger">Sign out</button>
 					</div>
 					<div id="go-setup">
-						<button type="button" id="go-connect" class="btn primary full">Sign in with OpenCode</button>
-						<small>Opens opencode.ai to approve the sign-in. Afterwards your browser lands on an <b>error page at <code>127.0.0.1</code></b>: that is expected. Copy that page's address and paste it here. The token is exchanged through your Wisp proxy and renews itself.</small>
-						<div id="go-paste-row" class="hidden">
-							<div class="key-row"><input id="go-paste" type="text" placeholder="http://127.0.0.1:19284/callback?code=…" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Address of the page you landed on" /></div>
-							<button type="button" id="go-paste-go" class="btn">Use this address</button>
-						</div>
+						<small>Press <b>Save &amp; restart</b> and bayang shows a short code to approve on opencode.ai (you need an active Go plan). The token is fetched through your Wisp proxy and renews itself.</small>
 					</div>
-					<small id="go-keep-wrap" class="hidden"><button type="button" id="go-keep" class="linkish">Keep the current sign-in</button></small>
 				</div>
 				<div class="field hidden" id="local-field">
 					<span class="lbl">On-device model</span>
@@ -243,6 +248,13 @@
 		<div class="stage" aria-hidden="true"><i class="lamp"></i><svg class="boot-mark"><use href="#logo"/></svg></div>
 		<h2>Starting your agent</h2>
 		<div class="bar"></div>
+		<div class="device hidden" id="go-device">
+			<p>Approve this sign-in on opencode.ai</p>
+			<div class="code-big" id="go-code" aria-live="polite"></div>
+			<a class="btn primary full" id="go-open" href="https://opencode.ai/console/device" target="_blank" rel="noreferrer">Open opencode.ai</a>
+			<small id="go-wait">Waiting for your approval…</small>
+			<button type="button" class="linkish" id="go-cancel">Cancel</button>
+		</div>
 		<div class="log" id="bootlog"></div>
 	</div>
 </div>

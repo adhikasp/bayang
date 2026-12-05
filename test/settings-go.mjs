@@ -19,8 +19,6 @@ await p.click('#opt-go'); await p.waitForTimeout(200);
 console.log("go chosen:", JSON.stringify(await st()));
 await p.evaluate(() => document.querySelector("#opt-go").scrollIntoView({ block: "start" }));
 await p.screenshot({ path: "test/shots/go-chosen.png" });
-await p.click("#set-save"); await p.waitForTimeout(300);
-console.log("empty key error:", await p.textContent("#settings .err"));
 await p.click('#set-nav [data-tab=network]'); await p.waitForTimeout(150);
 console.log("direct locked while go:", await p.evaluate(() => document.querySelector('input[name=net][value=fetch]').disabled));
 await b.close();
