@@ -51,7 +51,7 @@ check("close from the list area", (await isOpen()) === false);
 await page.click("#menu-btn"); await page.waitForTimeout(450);
 check("menu button opens", await isOpen());
 await page.click("#new-chat"); await page.waitForTimeout(400);
-const convos = await page.evaluate(() => JSON.parse(localStorage.getItem("bayang.convos")));
+const convos = await page.evaluate(() => JSON.parse(localStorage.getItem("bayang.convos.default")));
 check("drawer + new chat works", convos.list.length >= 2 && (await isOpen()) === false, "n=" + convos.list.length);
 console.log("pageerrors:", errs.length, errs.slice(0,3).join(" | "));
 await page.screenshot({ path: `${SHOTS}/sw-final.png` });

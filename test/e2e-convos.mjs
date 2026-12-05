@@ -41,7 +41,7 @@ await page.click("#new-chat");
 check("new chat empties the log", !/ALPHA/.test(await log()) && (await page.locator("#empty").count()) === 1);
 await turn("Reply with exactly the word BRAVO and nothing else. Do not use tools.");
 check("B answered", /BRAVO/i.test(await log()) && !/ALPHA/.test(await log()));
-const st = await page.evaluate(() => JSON.parse(localStorage.getItem("bayang.convos")));
+const st = await page.evaluate(() => JSON.parse(localStorage.getItem("bayang.convos.default")));
 check("two convos listed", st.list.length === 2, JSON.stringify(st.list.map((c) => c.title)));
 
 // switch back to A
@@ -68,7 +68,7 @@ await page.click("#menu-btn");
 await page.locator(".convo").nth(1).hover();
 await page.locator(".convo-del").nth(1).click();
 await page.waitForTimeout(1500);
-const st2 = await page.evaluate(() => JSON.parse(localStorage.getItem("bayang.convos")));
+const st2 = await page.evaluate(() => JSON.parse(localStorage.getItem("bayang.convos.default")));
 check("B deleted", st2.list.length === 1);
 if (errs.length) { console.log("ERRORS\n" + errs.join("\n")); fails++; }
 await browser.close();

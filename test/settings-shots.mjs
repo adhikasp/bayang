@@ -9,7 +9,7 @@ for (const [n, o] of [["desktop", { viewport: { width: 1280, height: 800 } }], [
 	const c = await newSeededContext(b, o); const p = await c.newPage();
 	await p.goto(URL); await p.waitForFunction(() => document.querySelector("#status")?.className === "ok", { timeout: 120000 });
 	await p.click("#settings-btn"); await p.waitForTimeout(400);
-	for (const t of ["model", "network", "storage"]) {
+	for (const t of ["model", "network", "machine"]) {
 		await p.click(`#set-nav [data-tab=${t}]`); await p.waitForTimeout(250);
 		await p.screenshot({ path: `${OUT}/settings-${n}-${t}.png` });
 	}
