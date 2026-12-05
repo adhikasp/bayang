@@ -1,7 +1,7 @@
 // Build the static site into dist/ — everything a plain web server needs:
 //
 //   dist/index.html, app.mjs, …   the page (from public/)
-//   dist/sdk/                     the unkernel SDK + wasm (from node_modules)
+//   dist/vm/                     the unkernel SDK + wasm (from node_modules)
 //   dist/assets/image.erofs       OUR guest image: the stock unkernel Alpine with
 //                                 bash, git, curl and kelir baked in (image/)
 //
@@ -90,5 +90,5 @@ function copyDir(from, to, skip = () => false, top = true) {
 // the page itself (never overwrite the baked assets/)
 copyDir(path.join(ROOT, "public"), DIST, (n, top) => top && n === "assets");
 // the SDK: the browser entry, its chunks and the wasm; not the CLI or the Node entry
-copyDir(path.join(ROOT, "node_modules/unkernel/dist"), path.join(DIST, "sdk"), (n, top) => (top && /^(cli|node)\./.test(n)) || n.endsWith(".d.mts"));
+copyDir(path.join(ROOT, "node_modules/unkernel/dist"), path.join(DIST, "vm"), (n, top) => (top && /^(cli|node)\./.test(n)) || n.endsWith(".d.mts"));
 console.log(`site: ${rel(DIST)}/ ready — serve it with any static server (see README)`);

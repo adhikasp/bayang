@@ -24,10 +24,9 @@ browser tab
 | Mode | What the guest can reach | How |
 |---|---|---|
 | **Direct (fetch)**, default | OpenRouter only | `public/net-fetch.mjs`: a custom unkernel `NetBackend`. The guest speaks plain HTTP to `openrouter.ai` (`KELIR_BASE_URL=http://openrouter.ai/api/v1`); the backend parses that request (POST bodies, chunked uploads), replays it with the page's `fetch()` and streams the response back (SSE works). No proxy, no third party. The kernel runs on the page's thread with an IndexedDB disk, because a worker can only build network *specs*, not objects. |
-| **Public Wisp** | the whole internet (`git clone`, `curl`, `apk`) | `wss://wisp.mercurywork.shop/`, MercuryWorkshop's public **demo** server (500 kB/s per IP, "don't use it for public-facing sites"). It sees which hosts the guest connects to, not HTTPS contents. Kernel in a worker, OPFS disk. |
 | **Custom Wisp URL** | the whole internet | any [Wisp](https://github.com/MercuryWorkshop/wisp-protocol) server you run. |
 
-unkernel's own `wss://wisp.unkernel.dev:6680/` is origin-allowlisted (404 to anyone
+There is deliberately no preset for MercuryWorkshop's public demo Wisp server (it asks not to be used by public-facing sites). unkernel's own `wss://wisp.unkernel.dev:6680/` is origin-allowlisted (404 to anyone
 else); to use it, ask its author to allowlist your origin.
 
 ## Build
@@ -44,7 +43,7 @@ KELIR_BIN=/path/to/static-aarch64-kelir npm run build     # kelir binary is cach
    `bash git curl` (aarch64) with apk, drops `kelir` into `/usr/local/bin`, and repacks
    a zstd erofs labelled `kwroot` → `dist/assets/image.erofs` (~14 MB). Re-baked only when
    an input changes; `FORCE=1` redoes it, `IMAGE_PACKAGES="bash git curl jq"` adds packages;
-3. copies the page (`public/`) and the unkernel SDK (`node_modules/unkernel/dist` → `dist/sdk/`).
+3. copies the page (`public/`) and the unkernel SDK (`node_modules/unkernel/dist` → `dist/vm/`).
 
 Needs Docker for the image bake (the toolbox compiles erofs-utils with zstd, which Alpine's build lacks).
 
@@ -81,7 +80,7 @@ Headless Chromium (playwright-core) drives the built site. They need a working
 
 ```bash
 node test/net-fetch.test.mjs                         # unit: the fetch backend, no network
-APP_URL=http://127.0.0.1:8791/ node test/e2e.mjs     # boot + one agent turn (NET=fetch|mercury|custom)
+APP_URL=http://127.0.0.1:8791/ node test/e2e.mjs     # boot + one agent turn (NET=fetch|custom)
 APP_URL=… node test/e2e-extra.mjs                    # key dialog, persistence across reload, main-thread stalls
 APP_URL=… npm run test:mobile                        # 320 / 390 / 412 px, keyboard shrink
 APP_URL=… npm run test:ui                            # transcript ordering, collapsed calls, markdown

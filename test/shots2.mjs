@@ -13,7 +13,7 @@ for (const [n, o] of [["desktop", { viewport: { width: 1280, height: 800 } }], [
 	await p.screenshot({ path: `${OUT}/first-${n}.png` }); await c.close();
 }
 // wisp mode empty state (desktop)
-process.env.NET = "mercury";
+process.env.NET = "fetch";
 {
 	const c = await newSeededContext(b, { viewport: { width: 1280, height: 800 } }); const p = await c.newPage();
 	await p.goto(URL); await p.waitForFunction(() => document.querySelector("#status")?.className === "ok", { timeout: 120000 }); await p.waitForTimeout(600);
