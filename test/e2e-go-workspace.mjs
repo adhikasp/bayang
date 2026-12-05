@@ -15,7 +15,9 @@ const EXPORT = process.env.GO_EXPORT || "";
 const real = EXPORT && fs.existsSync(EXPORT);
 const entry = real ? JSON.parse(fs.readFileSync(EXPORT, "utf8")).find((e) => e.integrationID === "opencode") : null;
 // A test workspace keeps the header half deterministic without a network call; the real
-// credential carries the real one, and the live turn is what needs it.
+// credential carries the real one, and the live turn is what needs it. `noWorkspace` seeds
+// the credential the way the old device flow saved it (no `orgID` at all) — the state a
+// visitor's tab is in right now, which boot must heal without signing out.
 const orgID = entry?.value?.metadata?.orgID || "org_TESTWORKSPACE";
 const goAuth = entry?.value?.access
 	? { access: entry.value.access, refresh: entry.value.refresh, expires: entry.value.expires, orgID }
@@ -81,4 +83,36 @@ if (real) {
 }
 ok(errs.length === 0, "no page errors", errs.slice(0, 3).join(" | "));
 await b.close();
+
+if (real) {
+	// The state his tab is in: a credential saved by the old device flow, with no workspace.
+	// Boot must look it up and write the header instead of failing every turn.
+	const b2 = await chromium.launch({ executablePath: chromium.executablePath(), headless: true, args: ["--no-sandbox"] });
+	const c2 = await b2.newContext();
+	const old = { access: goAuth.access, refresh: goAuth.refresh, expires: goAuth.expires };
+	await c2.addInitScript(([wisp, goAuth]) => {
+		localStorage.setItem("bayang.settings", JSON.stringify({ goAuth }));
+		localStorage.setItem("bayang.machines", JSON.stringify([{ id: "default", name: "D", memMiB: 2048, cpus: 1, provider: "opencode-go", model: "deepseek-v4.1-flash", net: "custom", wisp, createdAt: 1, lastUsed: 1 }]));
+	}, [WISP, old]);
+	const p2 = await c2.newPage();
+	const errs2 = []; p2.on("pageerror", (e) => errs2.push(e.message));
+	await p2.goto(U, { waitUntil: "domcontentloaded" });
+	await p2.waitForFunction(() => ["ok", "err"].includes(document.querySelector("#status")?.className), { timeout: 300000 });
+	ok((await p2.textContent("#status")).includes("ready"), "a credential with no workspace still boots", await p2.textContent("#status"));
+	const saved = await p2.evaluate(() => JSON.parse(localStorage.getItem("bayang.settings")).goAuth);
+	ok(/^org_/.test(saved.orgID || ""), "boot looked the workspace up and saved it", JSON.stringify(saved.orgID));
+	const healedCfg = await p2.evaluate(async () => (await window.__kelir.kernel.exec("sh", ["-lc", "cat /home/user/.kelir/config.toml"], { timeout: 30000 })).stdout);
+	ok(healedCfg.includes(saved.orgID), "and wrote it into the guest config", healedCfg);
+	await p2.fill("#prompt", "Say hi in three words.");
+	await p2.click("#send");
+	await p2.waitForFunction(() => window.__kelir && window.__kelir.busy === true, { timeout: 30000 }).catch(() => {});
+	await p2.waitForFunction(() => !window.__kelir.busy, { timeout: 240000 });
+	const errs2b = await p2.evaluate(() => [...document.querySelectorAll("#log .turn-note.err")].map((e) => e.textContent.trim()));
+	const ans2 = await p2.evaluate(() => [...document.querySelectorAll("#log .msg.agent")].map((e) => e.textContent.trim()).filter(Boolean));
+	console.log("HEALED ANSWER", JSON.stringify(ans2.slice(-1)));
+	ok(errs2b.length === 0, "and a healed sign-in turns cleanly", errs2b.join(" | "));
+	ok(ans2.length > 0, "with an answer", JSON.stringify(ans2));
+	ok(errs2.length === 0, "no page errors on the healed boot", errs2.slice(0, 3).join(" | "));
+	await b2.close();
+}
 process.exit(bad ? 1 : 0);
