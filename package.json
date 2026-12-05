@@ -1,0 +1,27 @@
+{
+  "name": "unkernel-kelir",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Linux in the browser (unkernel/wasm) running the kelir agent harness inside the guest, with a chat UI",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "assets": "node scripts/fetch-assets.mjs",
+    "test:ui": "node test/m-ui.mjs",
+    "test:mobile": "node test/mobile.mjs",
+    "test:run": "node test/m-run.mjs",
+    "test:turn": "node test/m-turn.mjs",
+    "test:check": "node test/m-check.mjs"
+  },
+  "dependencies": {
+    "@mercuryworkshop/wisp-js": "^0.5.4",
+    "unkernel": "^0.3.0-261202-b033dc7"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2"
+  }
+}
