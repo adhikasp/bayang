@@ -1319,7 +1319,6 @@ function paintConvos() {
 		convoListEl.appendChild(row);
 	}
 	$("new-chat").disabled = busy;
-	$("new-chat-top").disabled = busy;
 }
 function ago(ts) {
 	const m = Math.max(0, Math.round((Date.now() - ts) / 60000));
@@ -1406,7 +1405,6 @@ async function deleteConvo(id) {
 $("menu-btn").addEventListener("click", () => setDrawer(!isDrawerOpen()));
 $("drawer-scrim").addEventListener("click", () => setDrawer(false));
 $("new-chat").addEventListener("click", newConvo);
-$("new-chat-top").addEventListener("click", newConvo);
 convoListEl.addEventListener("click", (e) => {
 	const del = e.target.closest(".convo-del");
 	if (del) { deleteConvo(del.dataset.id); return; }
@@ -1414,6 +1412,69 @@ convoListEl.addEventListener("click", (e) => {
 	if (pick) switchConvo(pick.dataset.id);
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && isDrawerOpen()) setDrawer(false); });
+
+// Swipe: right on the chat opens the drawer, left on the drawer closes it. Plain
+// touch handling; a swipe that starts inside the Android system edge (the back
+// gesture) never reaches the page, so the gesture area is the screen body.
+const drawerEl = $("drawer");
+const scrimEl = $("drawer-scrim");
+const noSwipe = ".code, .tbl, .call .out, textarea, input, select";
+const drawerW = () => drawerEl.getBoundingClientRect().width || Math.min(300, innerWidth * 0.86);
+let drag = null; // { id, x0, y0, dx, mode, wasOpen }
+function swipeStart(e) {
+	if (e.touches.length !== 1) { drag = null; return; }
+	const t = e.touches[0];
+	const wasOpen = isDrawerOpen();
+	const el = document.elementFromPoint(t.clientX, t.clientY) || e.target;
+	if (wasOpen ? !el.closest("#drawer") : el.closest(noSwipe) || el.closest("#drawer")) return;
+	drag = { id: t.identifier, x0: t.clientX, y0: t.clientY, dx: 0, mode: "", wasOpen };
+}
+function swipeMove(e) {
+	if (!drag) return;
+	const t = Array.from(e.touches).find((x) => x.identifier === drag.id);
+	if (!t) { drag = null; return; }
+	const dx = t.clientX - drag.x0;
+	const dy = t.clientY - drag.y0;
+	const w = drawerW();
+	if (!drag.mode) {
+		if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { drag = null; return; } // vertical: scroll
+		if (Math.abs(dx) < 16) return;
+		if (drag.wasOpen ? dx > 0 : dx < 0) { drag = null; return; } // wrong way
+		drag.mode = drag.wasOpen ? "close" : "open";
+		drawerEl.style.transition = "none";
+		drawerEl.style.visibility = "visible";
+		scrimEl.style.transition = "none";
+		scrimEl.style.pointerEvents = "none";
+	}
+	e.preventDefault();
+	drag.dx = dx;
+	const p = drag.mode === "open" ? Math.min(1, Math.max(0, dx / w)) : Math.min(1, Math.max(0, 1 + dx / w));
+	drawerEl.style.transform = p >= 1 ? "none" : `translateX(${(p - 1) * 100}%)`;
+	scrimEl.style.opacity = String(p);
+}
+function swipeEnd() {
+	if (!drag) return;
+	const { mode, dx, wasOpen } = drag;
+	drag = null;
+	if (!mode) return;
+	const open = (mode === "open" ? dx : dx + drawerW()) / drawerW() > (mode === "open" ? 0.33 : 0.67);
+	const settle = () => {
+		drawerEl.style.transition = drawerEl.style.transform = drawerEl.style.visibility = "";
+		scrimEl.style.transition = scrimEl.style.opacity = scrimEl.style.pointerEvents = "";
+	};
+	drawerEl.style.transition = "";
+	scrimEl.style.transition = "";
+	drawerEl.style.transform = open ? "none" : "translateX(-102%)";
+	scrimEl.style.opacity = "";
+	scrimEl.style.pointerEvents = "";
+	drawerEl.addEventListener("transitionend", settle, { once: true });
+	setTimeout(settle, 400); // transitionend does not fire when the value does not change
+	setDrawer(open);
+}
+document.addEventListener("touchstart", swipeStart, { passive: true });
+document.addEventListener("touchmove", swipeMove, { passive: false });
+document.addEventListener("touchend", swipeEnd);
+document.addEventListener("touchcancel", swipeEnd);
 
 // ---- models: OpenRouter's public list, straight from the page ------------
 async function freeModels() {

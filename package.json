@@ -16,7 +16,8 @@
     "test:mobile": "node test/mobile.mjs",
     "test:net": "node test/net-fetch.test.mjs",
     "test:oauth": "node test/oauth.mjs",
-    "test:local": "node test/local-run.mjs"
+    "test:local": "node test/local-run.mjs",
+    "test:swipe": "node test/e2e-swipe.mjs"
   },
   "dependencies": {
     "@wllama/wllama": "^4.0.0",

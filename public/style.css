@@ -694,4 +694,4 @@ body.drawer-open .drawer-scrim { opacity: 1; pointer-events: auto; }
 .convo-del { width: 30px; height: 30px; opacity: .55; }
 .convo:hover .convo-del, .convo.active .convo-del { opacity: 1; }
 .convo-del .icon { width: 14px; height: 14px; }
-body:not(.ready) #menu-btn, body:not(.ready) #new-chat-top, body.view-settings #menu-btn, body.view-settings #new-chat-top { display: none; }
+body:not(.ready) #menu-btn, body.view-settings #menu-btn { display: none; }
