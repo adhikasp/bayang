@@ -171,12 +171,28 @@
 				</div>
 				<div class="field hidden" id="go-field">
 					<span class="lbl">OpenCode Go</span>
-					<label class="lbl sub" for="set-go-key">API key</label>
-					<div class="key-row">
-						<input id="set-go-key" type="password" placeholder="oc_sk_…" spellcheck="false" autocapitalize="off" autocomplete="off" />
-						<button type="button" id="set-go-eye" class="icon-btn" title="Show or hide the key" aria-label="Show or hide the key"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button>
+					<p id="go-status" class="or-status hidden"></p>
+					<div id="go-connected" class="or-actions hidden">
+						<button type="button" id="go-replace" class="btn small">Sign in again</button>
+						<button type="button" id="go-disconnect" class="btn small danger">Disconnect</button>
 					</div>
-					<small>Create one in the <a href="https://opencode.ai/auth" target="_blank" rel="noreferrer">OpenCode console</a> (you need an active Go plan). Kept in <code>localStorage</code> and sent only to opencode.ai, through your Wisp proxy.</small>
+					<div id="go-setup">
+						<button type="button" id="go-connect" class="btn primary full">Sign in with OpenCode</button>
+						<small>Opens opencode.ai to approve the sign-in. Afterwards your browser lands on an <b>error page at <code>127.0.0.1</code></b>: that is expected. Copy that page's address and paste it here. The token is exchanged through your Wisp proxy and renews itself.</small>
+						<div id="go-paste-row" class="hidden">
+							<div class="key-row"><input id="go-paste" type="text" placeholder="http://127.0.0.1:19284/callback?code=…" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Address of the page you landed on" /></div>
+							<button type="button" id="go-paste-go" class="btn">Use this address</button>
+						</div>
+						<div class="or-alt">
+							<label class="lbl sub" for="set-go-key">Or paste an API key</label>
+							<div class="key-row">
+								<input id="set-go-key" type="password" placeholder="oc_sk_…" spellcheck="false" autocapitalize="off" autocomplete="off" />
+								<button type="button" id="set-go-eye" class="icon-btn" title="Show or hide the key" aria-label="Show or hide the key"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button>
+							</div>
+							<small>From the <a href="https://opencode.ai/console" target="_blank" rel="noreferrer">OpenCode console</a> (needs an active Go plan). Kept in <code>localStorage</code> and sent only to opencode.ai.</small>
+						</div>
+					</div>
+					<small id="go-keep-wrap" class="hidden"><button type="button" id="go-keep" class="linkish">Keep the current sign-in</button></small>
 				</div>
 				<div class="field hidden" id="local-field">
 					<span class="lbl">On-device model</span>

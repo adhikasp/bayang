@@ -79,6 +79,8 @@ function loadSettings() {
 	return {
 		key: s.key || "",
 		goKey: s.goKey || "",
+		goAuth: s.goAuth && s.goAuth.access ? s.goAuth : null, // { access, refresh, expires } from the sign-in
+		goPending: s.goPending && s.goPending.code ? s.goPending : null, // a code waiting to be exchanged at boot
 		provider,
 		net: provider !== "local" && s.net === "custom" ? "custom" : "fetch",
 		wisp: s.wisp || "",
@@ -269,6 +271,131 @@ $("or-paste-go").addEventListener("click", async () => {
 	}
 });
 
+// ---- OpenCode sign-in (OAuth code + PKCE, loopback redirect) -----------
+// opencode's own client (client_id is its metadata URL) only lists loopback
+// redirect URIs, and the token endpoint answers CORS for opencode.ai alone, so
+// a page on another origin cannot finish the flow by itself. Two workarounds:
+// the redirect lands on a dead 127.0.0.1 page whose address the person pastes
+// back, and the code/refresh exchange runs as `curl` inside the guest, which
+// reaches opencode.ai through the Wisp proxy (no CORS there). Endpoints are
+// from https://opencode.ai/console/.well-known/oauth-authorization-server.
+const GOA = {
+	authorize: "https://opencode.ai/console/oauth/authorize",
+	token: "https://opencode.ai/console/auth/oauth/token",
+	client: "https://opencode.ai/oauth/opencode/client.json",
+	redirect: "http://127.0.0.1:19284/callback",
+	stateKey: "bayang.go.state",
+	verifierKey: "bayang.go.verifier",
+};
+let goForm = { auth: null, pending: null, cleared: false }; // the form's view of the credential
+
+function goStatus(text, cls = "") {
+	const el = $("go-status");
+	if (!text) { el.classList.add("hidden"); el.textContent = ""; return; }
+	el.textContent = text;
+	el.className = "or-status" + (cls ? " " + cls : "");
+}
+function paintGo(replacing = false) {
+	const has = !!(goForm.auth || goForm.pending || $("set-go-key").value.trim());
+	$("go-connected").classList.toggle("hidden", !has || replacing);
+	$("go-setup").classList.toggle("hidden", has && !replacing);
+	$("go-keep-wrap").classList.toggle("hidden", !(has && replacing));
+	if (!has) { goStatus(""); return; }
+	if (replacing) return;
+	if (goForm.pending) goStatus("Address accepted. Press Save to finish signing in.", "ok");
+	else if (goForm.auth) goStatus("Signed in with OpenCode · renews itself" + (goForm.auth.expires ? ` · current token until ${new Date(goForm.auth.expires).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""), "ok");
+	else goStatus("API key saved", "ok");
+}
+async function goStart() {
+	const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+	const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+	sessionStorage.setItem(GOA.verifierKey, verifier);
+	sessionStorage.setItem(GOA.stateKey, state);
+	const q = new URLSearchParams({
+		response_type: "code", client_id: GOA.client, redirect_uri: GOA.redirect,
+		code_challenge: await pkceChallenge(verifier), code_challenge_method: "S256", state,
+	});
+	window.open(GOA.authorize + "?" + q, "_blank", "noopener");
+	$("go-paste-row").classList.remove("hidden");
+	$("go-paste").focus();
+}
+/** The pasted address of the dead 127.0.0.1 page -> a pending code, or a thrown sentence. */
+function goAccept(text) {
+	let u;
+	try { u = new URL(String(text).trim()); } catch { throw new Error("That is not an address. Copy the whole address of the 127.0.0.1 page."); }
+	const err = u.searchParams.get("error");
+	if (err) throw new Error(`OpenCode said: ${u.searchParams.get("error_description") || err}`);
+	const code = u.searchParams.get("code");
+	if (!code) throw new Error("There is no code in that address. Copy it after approving the sign-in.");
+	const verifier = sessionStorage.getItem(GOA.verifierKey);
+	if (!verifier) throw new Error("This tab has no sign-in in progress. Press Sign in again.");
+	if (u.searchParams.get("state") !== sessionStorage.getItem(GOA.stateKey)) throw new Error("That address belongs to another sign-in attempt. Press Sign in again.");
+	sessionStorage.removeItem(GOA.verifierKey);
+	sessionStorage.removeItem(GOA.stateKey);
+	return { code, verifier, redirect: GOA.redirect, at: Date.now() };
+}
+/** One token request, run as curl in the guest. Returns the token fields or throws a sentence. */
+async function goTokenRequest(fields) {
+	const body = new URLSearchParams({ ...fields, client_id: GOA.client }).toString();
+	const r = await sh(
+		`curl -sS -m 40 -X POST "$GO_TOKEN" -H 'content-type: application/x-www-form-urlencoded' --data "$GO_BODY" -w '\n@@%{http_code}'`,
+		{ env: { GO_TOKEN: GOA.token, GO_BODY: body } },
+	);
+	const m = /^([\s\S]*?)\n@@(\d+)/.exec(r.out);
+	if (!m) throw new Error("Could not reach opencode.ai from the guest: " + r.out.slice(0, 160));
+	let j = {};
+	try { j = JSON.parse(m[1]); } catch {}
+	if (m[2] !== "200" || !j.access_token) {
+		const why = j.error_description || j.error || `HTTP ${m[2]}`;
+		const e = new Error(`OpenCode refused the sign-in: ${why}`);
+		e.code = j.error;
+		throw e;
+	}
+	return {
+		access: j.access_token,
+		refresh: j.refresh_token || fields.refresh_token || "",
+		expires: j.expires_in ? Date.now() + Number(j.expires_in) * 1000 : 0,
+	};
+}
+async function goFinishSignIn(pending) {
+	const auth = await goTokenRequest({ grant_type: "authorization_code", code: pending.code, code_verifier: pending.verifier, redirect_uri: pending.redirect });
+	saveSettings({ goAuth: auth, goPending: null, goKey: "" });
+	return auth;
+}
+/** The key for this turn; refreshes a token that is close to its end. */
+async function goCurrentKey() {
+	if (!cfg.goAuth) return cfg.goKey;
+	if (cfg.goAuth.expires && cfg.goAuth.expires - Date.now() < 5 * 60 * 1000) {
+		try {
+			const fresh = await goTokenRequest({ grant_type: "refresh_token", refresh_token: cfg.goAuth.refresh });
+			cfg.goAuth = fresh;
+			saveSettings({ goAuth: fresh });
+		} catch (e) {
+			if (e.code === "invalid_grant") throw new Error("Your OpenCode sign-in has expired. Open Settings and sign in again.");
+			throw e;
+		}
+	}
+	return cfg.goAuth.access;
+}
+$("go-connect").addEventListener("click", () => { goStatus(""); goStart().catch((e) => goStatus("Could not start: " + (e.message || e), "bad")); });
+$("go-paste-go").addEventListener("click", () => {
+	try {
+		goForm.pending = goAccept($("go-paste").value);
+		goForm.cleared = false;
+		$("go-paste").value = "";
+		$("go-paste-row").classList.add("hidden");
+		paintGo(false);
+	} catch (e) { goStatus(e.message || String(e), "bad"); }
+});
+$("go-replace").addEventListener("click", () => { goStatus(""); paintGo(true); });
+$("go-keep").addEventListener("click", () => paintGo(false));
+$("go-disconnect").addEventListener("click", () => {
+	goForm = { auth: null, pending: null, cleared: true };
+	$("set-go-key").value = "";
+	paintGo(false);
+	toast("Signed out of this form. Save to apply.");
+});
+
 function saveSettings(patch) {
 	localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...loadSettings(), ...patch }));
 }
@@ -368,6 +495,9 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	paintSource();
 	$("set-key").value = s.key;
 	$("set-go-key").value = s.goKey;
+	goForm = { auth: s.goAuth, pending: s.goPending, cleared: false };
+	$("go-paste-row").classList.add("hidden");
+	paintGo(false);
 	for (const r of settingsEl.querySelectorAll('input[name="net"]')) r.checked = r.value === s.net;
 	$("set-wisp").value = s.wisp;
 	paintNetLock();
@@ -436,7 +566,7 @@ $("settings-form").addEventListener("submit", (e) => {
 	const net = provider === "local" ? "fetch" : provider === "opencode-go" ? "custom" : settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
 	const wisp = $("set-wisp").value.trim();
 	const problem = provider === "openrouter" && !key ? "An OpenRouter API key is required."
-		: provider === "opencode-go" && !goKey ? "An OpenCode Go API key is required."
+		: provider === "opencode-go" && !goKey && !goForm.auth && !goForm.pending ? "Sign in with OpenCode, or paste an OpenCode Go API key."
 		: net === "custom" && !/^wss?:\/\//i.test(wisp) ? "The Wisp URL must start with wss:// (or ws://)."
 		: (net === "custom" && location.protocol === "https:" && /^ws:\/\//i.test(wisp) && !isLocalWisp(wisp))
 			? "An https page can use a plain ws:// server only on this machine (127.0.0.1 or localhost); any other host needs wss://."
@@ -452,7 +582,7 @@ $("settings-form").addEventListener("submit", (e) => {
 	}
 	// Switching source drops the other source's saved model id.
 	const switched = provider !== loadSettings().provider;
-	saveSettings({ provider, key, goKey, net, wisp, ...(switched ? { model: "" } : {}) });
+	saveSettings({ provider, key, goKey, goAuth: goForm.auth, goPending: goForm.pending, net, wisp, ...(switched ? { model: "" } : {}) });
 	// The dialog was opened only to get the local-network grant. *This* click is
 	// the gesture Chrome answers, so the socket is raised here and the boot runs
 	// straight away: a reload would throw the gesture away.
@@ -909,11 +1039,21 @@ async function runTurn(text) {
 	let spokeInTurn = false; // the turn's first agent bubble carries the label
 	let failed = false;
 
+	let goKey = "";
+	if (cfg.provider === "opencode-go") {
+		try { goKey = await goCurrentKey(); } catch (e) {
+			addMessage("agent", "⚠ " + (e.message || e));
+			setStatus("sign in again", "err");
+			busy = false; sendEl.disabled = false; promptEl.disabled = false;
+			stopEl.classList.add("hidden"); document.body.classList.remove("busy"); syncTyping();
+			return;
+		}
+	}
 	const env = cfg.provider === "local"
 		// On-device: kelir talks to the in-page model through the routed host local.llm.
 		? { OPENROUTER_API_KEY: "local", HOME: EMPTY, KELIR_BASE_URL: (await loadLocalLlm()).LOCAL_BASE_URL }
 		: {
-			...(cfg.provider === "opencode-go" ? { KELIR_GO_API_KEY: cfg.goKey } : { OPENROUTER_API_KEY: cfg.key }),
+			...(cfg.provider === "opencode-go" ? { KELIR_GO_API_KEY: goKey } : { OPENROUTER_API_KEY: cfg.key }),
 			HOME: EMPTY,
 			// Direct mode: plain HTTP to a routed host, replayed by the page's fetch().
 			...(cfg.net === "fetch" ? { KELIR_BASE_URL: FETCH_BASE_URL } : {}),
@@ -1177,7 +1317,7 @@ async function imageSource() {
 // ---- boot ----------------------------------------------------------------
 async function main() {
 	const settings = loadSettings();
-	if (settings.provider === "openrouter" && !settings.key || settings.provider === "opencode-go" && !settings.goKey) {
+	if (settings.provider === "openrouter" && !settings.key || settings.provider === "opencode-go" && !settings.goKey && !settings.goAuth && !settings.goPending) {
 		bootEl.classList.add("hidden");
 		setStatus("choose a model", "err", "setup");
 		openSettings({ required: true });
@@ -1323,6 +1463,20 @@ async function boot(settings) {
 		return;
 	}
 
+	if (settings.provider === "opencode-go" && settings.goPending) {
+		bootLog("Signing in to OpenCode");
+		try {
+			cfg.goAuth = await goFinishSignIn(settings.goPending);
+			cfg.goPending = null;
+		} catch (e) {
+			saveSettings({ goPending: null });
+			bootEl.classList.add("hidden");
+			setStatus("sign in failed", "err", "setup");
+			openSettings();
+			goStatus(e.message || String(e), "bad");
+			return;
+		}
+	}
 	booted = true;
 	document.body.classList.add("ready");
 	bootEl.classList.add("done");
