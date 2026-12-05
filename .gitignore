@@ -5,6 +5,9 @@ node_modules/
 .DS_Store
 *.log
 
-# Guest binaries: fetched/built by `npm run assets`, too big and rebuildable to track.
-public/assets/alpine.erofs
-public/assets/kelir
+# Build output and its cached inputs (rebuildable: `npm run build`).
+dist/
+vendor/
+
+# Design-review screenshots (test/shots.mjs, live-shots.mjs, shots2.mjs)
+test/shots/

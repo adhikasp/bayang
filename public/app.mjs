@@ -1,8 +1,10 @@
-// The page: boot unkernel (Linux in wasm), install kelir into the guest once,
-// then run `kelir run --json` inside the VM for every message and stream its
-// event log into the chat. Nothing of the agent runs outside the page; the
-// only server pieces are static files, the config hand-off and the Wisp proxy.
-import { createKernel } from "/sdk/web.mjs";
+// The page: boot unkernel (Linux in wasm) from our baked image (bash, git, curl
+// and kelir are already in it), then run `kelir run --json` inside the VM for
+// every message and stream its event log into the chat. Nothing of the agent
+// runs outside the page, and there is no server: this is all static files. The
+// OpenRouter key and the network choice live in the browser (settings dialog).
+import { createKernel, NetStack } from "./sdk/web.mjs";
+import { fetchBackend } from "./net-fetch.mjs";
 
 const $ = (id) => document.getElementById(id);
 const logEl = $("log");
@@ -16,7 +18,7 @@ const modelEl = $("model");
 const resetEl = $("reset");
 
 let kernel = null;
-let cfg = null;
+let cfg = null; // { key, net, wisp, defaultModel, models }
 let busy = false;
 let running = null; // the live Subprocess
 let currentCallEls = new Map(); // call id -> element
@@ -27,14 +29,91 @@ const GEN_KEY = "unkernel-kelir.disk";
 function diskGen() {
 	return Number(localStorage.getItem(GEN_KEY) || "1") || 1;
 }
-const MARK = "/home/user/.kelir-ready";
-const CONFIG_TOML = `# kelir inside unkernel: one provider, free OpenRouter models.
+const CONFIG_TOML = `# kelir inside unkernel: one provider, OpenRouter.
 provider = "openrouter"
 `;
 
+// ---- settings (browser-side only) ----------------------------------------
+const SETTINGS_KEY = "unkernel-kelir.settings";
+const WISP_PUBLIC = "wss://wisp.mercurywork.shop/"; // MercuryWorkshop's public demo server
+const DEFAULT_MODEL = "stealth/tinsel-alpha";
+// Guest-visible plain-HTTP host -> the https origin the page's fetch() replays it against.
+const FETCH_HOSTS = { "openrouter.ai": "https://openrouter.ai" };
+const FETCH_BASE_URL = "http://openrouter.ai/api/v1";
+
+function loadSettings() {
+	let s = {};
+	try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"); } catch {}
+	return { key: s.key || "", net: s.net || "fetch", wisp: s.wisp || "", model: s.model || "" };
+}
+function saveSettings(patch) {
+	localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...loadSettings(), ...patch }));
+}
+document.body.dataset.net = loadSettings().net;
+function wispUrlFor(s) {
+	if (s.net === "mercury") return WISP_PUBLIC;
+	if (s.net === "custom") return s.wisp.trim();
+	return "";
+}
+
+const settingsEl = $("settings");
+function openSettings({ required = false } = {}) {
+	const s = loadSettings();
+	$("set-key").value = s.key;
+	for (const r of settingsEl.querySelectorAll('input[name="net"]')) r.checked = r.value === s.net;
+	$("set-wisp").value = s.wisp;
+	$("set-wisp").disabled = s.net !== "custom";
+	$("set-cancel").classList.toggle("hidden", required);
+	resetEl.closest(".field").classList.toggle("hidden", required);
+	$("dlg-title").textContent = required ? "Welcome to kelir" : "Settings";
+	$("dlg-sub").textContent = required ? "Add an OpenRouter key to start your agent" : "Stored in this browser only";
+	$("set-save").textContent = required ? "Start" : "Save & restart";
+	settingsEl.dataset.required = required ? "1" : "";
+	document.querySelector("#settings .err")?.remove();
+	if (!settingsEl.open) settingsEl.showModal();
+	setTimeout(() => $("set-key").focus(), 30);
+}
+for (const r of settingsEl.querySelectorAll('input[name="net"]')) {
+	r.addEventListener("change", () => { $("set-wisp").disabled = r.value !== "custom" || !r.checked; });
+}
+$("settings-btn").addEventListener("click", () => openSettings());
+$("set-cancel").addEventListener("click", () => settingsEl.close());
+settingsEl.addEventListener("cancel", (e) => { if (settingsEl.dataset.required) e.preventDefault(); });
+$("settings-form").addEventListener("submit", (e) => {
+	e.preventDefault();
+	const key = $("set-key").value.trim();
+	const net = settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
+	const wisp = $("set-wisp").value.trim();
+	const problem = !key ? "An OpenRouter API key is required."
+		: net === "custom" && !/^wss?:\/\//i.test(wisp) ? "The Wisp URL must start with wss:// (or ws://)."
+		: (net === "custom" && location.protocol === "https:" && /^ws:\/\//i.test(wisp)) ? "An https page cannot use a ws:// server; use wss://."
+		: "";
+	if (problem) {
+		document.querySelector("#settings .err")?.remove();
+		const p = document.createElement("p");
+		p.className = "err";
+		p.textContent = problem;
+		$("settings-form").querySelector(".actions").before(p);
+		return;
+	}
+	saveSettings({ key, net, wisp });
+	location.reload();
+});
+
+const icon = (name, cls = "") => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+
+let toastTimer = null;
+function toast(msg) {
+	const t = $("toast");
+	t.textContent = msg;
+	t.classList.add("show");
+	clearTimeout(toastTimer);
+	toastTimer = setTimeout(() => t.classList.remove("show"), 1600);
+}
+
 function bootLog(line, isErr = false) {
 	const d = document.createElement("div");
-	if (isErr) d.className = "err";
+	if (isErr) { d.className = "err"; bootEl.classList.add("failed"); }
 	d.textContent = line;
 	bootLogEl.appendChild(d);
 	bootLogEl.scrollTop = bootLogEl.scrollHeight;
@@ -53,9 +132,9 @@ function setStatus(text, cls = "", short = "") {
 }
 window.addEventListener("resize", paintStatus);
 
-function atBottom() {
+function atBottom(slack = 120) {
 	const m = $("main");
-	return m.scrollHeight - m.scrollTop - m.clientHeight < 120;
+	return m.scrollHeight - m.scrollTop - m.clientHeight < slack;
 }
 
 // Mobile browsers: dvh alone still lets the composer drift above the on-screen
@@ -105,9 +184,48 @@ function inline(s) {
 	return s;
 }
 
+// A deliberately small highlighter: comments, strings, numbers, keywords and
+// shell variables, for the languages an agent actually prints in a terminal.
+const KW = {
+	sh: "if then else elif fi for while until do done case esac in function return export local readonly echo cd test exit set unset source alias trap shift break continue",
+	py: "def class import from as return if elif else for while in not and or is None True False try except finally with lambda yield pass raise global nonlocal async await break continue print",
+	js: "const let var function return if else for while do switch case break continue new class extends import export from default async await try catch finally throw typeof instanceof in of null undefined true false this void",
+	rs: "fn let mut pub struct enum impl trait use mod match if else for while loop return self Self true false const static ref move async await where as in unsafe",
+	c: "int char long short unsigned signed float double void struct enum typedef static const extern return if else for while do switch case break continue sizeof NULL include define",
+	go: "func package import var const type struct interface map chan return if else for range switch case break continue go defer select nil true false",
+	conf: "true false null yes no on off",
+};
+const LANG = { sh: "sh", bash: "sh", zsh: "sh", shell: "sh", console: "sh", dockerfile: "sh", python: "py", py: "py", javascript: "js", js: "js", mjs: "js", ts: "js", typescript: "js", jsx: "js", tsx: "js", json: "conf", jsonc: "conf", toml: "conf", yaml: "conf", yml: "conf", ini: "conf", rust: "rs", rs: "rs", c: "c", cpp: "c", "c++": "c", h: "c", java: "c", go: "go" };
+const kwSets = Object.fromEntries(Object.entries(KW).map(([k, v]) => [k, new Set(v.split(" "))]));
+const hlCache = {};
+function hlRegex(kind) {
+	if (hlCache[kind]) return hlCache[kind];
+	const cmt = kind === "sh" || kind === "py" || kind === "conf" ? "(?<![\\w$\\{])#[^\\n]*" : "\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/";
+	const str = `"(?:\\\\.|[^"\\\\\\n])*"|'(?:\\\\.|[^'\\\\\\n])*'|\`(?:\\\\.|[^\`\\\\])*\``;
+	const vr = kind === "sh" ? "\\$\\{[^}\\n]*\\}|\\$[A-Za-z_]\\w*|\\$[0-9@#?!*$-]" : "(?!)";
+	return (hlCache[kind] = new RegExp(`(${cmt})|(${str})|(${vr})|(\\b\\d+(?:\\.\\d+)?\\b)|([A-Za-z_][\\w-]*)`, "g"));
+}
+function highlight(code, lang) {
+	const kind = LANG[String(lang || "").toLowerCase()];
+	if (!kind || code.length > 20000) return esc(code);
+	const kws = kwSets[kind];
+	const re = hlRegex(kind);
+	re.lastIndex = 0;
+	let out = "", last = 0, m;
+	while ((m = re.exec(code))) {
+		out += esc(code.slice(last, m.index));
+		const t = m[0];
+		const cls = m[1] ? "c" : m[2] ? "s" : m[3] ? "v" : m[4] ? "n" : kws.has(t) ? "k" : "";
+		out += cls ? `<span class="tok-${cls}">${esc(t)}</span>` : esc(t);
+		last = m.index + t.length;
+		if (t.length === 0) re.lastIndex++;
+	}
+	return out + esc(code.slice(last));
+}
+
 function codeBlock(body, lang) {
-	const label = lang ? `<span>${esc(lang)}</span>` : "<span></span>";
-	return `<div class="code"><div class="code-head">${label}<button class="copy" type="button" data-code="${esc(body)}">copy</button></div><pre>${esc(body)}</pre></div>`;
+	const label = `<span>${esc(lang || "text")}</span>`;
+	return `<div class="code"><div class="code-head">${label}<button class="copy" type="button" data-code="${esc(body)}">${icon("copy")}<span>Copy</span></button></div><pre>${highlight(body, lang)}</pre></div>`;
 }
 
 function renderMarkdown(text) {
@@ -275,40 +393,31 @@ function addCall(info) {
 	clearEmpty();
 	const el = document.createElement("div");
 	el.className = "call running";
-	const head = document.createElement("button");
-	head.type = "button";
-	head.className = "head";
-	const chev = document.createElement("span");
-	chev.className = "chev";
-	chev.textContent = "▶";
-	const title = document.createElement("span");
-	title.className = "title";
-	title.textContent = callTitle(info);
-	const state = document.createElement("span");
-	state.className = "state";
-	setCallState(state, "running");
-	head.append(chev, title, state);
-	head.addEventListener("click", () => el.classList.toggle("open"));
-	const out = document.createElement("div");
-	out.className = "out";
-	const cmd = document.createElement("pre");
-	cmd.className = "cmd";
-	cmd.textContent = info?.input?.command ? String(info.input.command) : "";
-	const output = document.createElement("pre");
-	output.className = "output";
-	out.append(cmd, output);
-	el.append(head, out);
+	el.innerHTML =
+		`<button type="button" class="head" aria-expanded="false"><span class="ico">${icon("check", "ok")}${icon("x", "bad")}</span>` +
+		`<span class="title"></span><span class="state"></span>${icon("chev", "chev")}</button>` +
+		`<div class="out-wrap"><div class="out"><div class="out-in"><pre class="cmd"></pre><pre class="output"></pre></div></div></div>`;
+	const head = el.querySelector(".head");
+	el._t0 = performance.now();
+	el._title = el.querySelector(".title");
+	el._state = el.querySelector(".state");
+	el._output = el.querySelector("pre.output");
 	el._name = info?.name || "bash";
-	el._title = title;
-	el._state = state;
-	el._output = output;
+	el._title.textContent = callTitle(info);
+	setCallState(el._state, "running");
+	el.querySelector("pre.cmd").textContent = info?.input?.command ? String(info.input.command) : "";
+	head.addEventListener("click", () => {
+		el.classList.toggle("open");
+		head.setAttribute("aria-expanded", el.classList.contains("open"));
+	});
 	flow().appendChild(el);
+	syncTyping();
 	scrollDown();
 	return el;
 }
 
 function setCallState(stateEl, kind, extra) {
-	stateEl.textContent = kind === "running" ? "running" : kind === "failed" ? `exit ${extra}` : (extra ?? "ok");
+	stateEl.textContent = kind === "running" ? "running" : (extra ?? "ok");
 }
 
 function updateCall(el, info) {
@@ -324,7 +433,9 @@ function settleCall(el, ev) {
 	el.classList.remove("running");
 	const failed = ev.exit_code !== undefined && ev.exit_code !== 0;
 	if (failed) el.classList.add("failed");
-	setCallState(el._state, failed ? "failed" : "ok", failed ? ev.exit_code : "ok");
+	const secs = (performance.now() - (el._t0 || performance.now())) / 1000;
+	const took = secs >= 0.1 ? `${secs < 10 ? secs.toFixed(1) : Math.round(secs)}s` : "";
+	setCallState(el._state, failed ? "failed" : "ok", failed ? `exit ${ev.exit_code}` + (took ? ` · ${took}` : "") : took || "ok");
 	const result = String(ev.result ?? "");
 	const shown = result.length > 8000 ? result.slice(0, 8000) + "\n… (truncated)" : result;
 	el._output.textContent = shown;
@@ -341,15 +452,35 @@ function addNote(text, cls = "") {
 	return el;
 }
 
+// the three dots shown while the agent is working and no call is running
+let typingEl = null;
+function syncTyping() {
+	const want = busy && !logEl.querySelector(".call.running");
+	if (!want) {
+		typingEl?.remove();
+		typingEl = null;
+		return;
+	}
+	if (!typingEl) {
+		typingEl = document.createElement("div");
+		typingEl.className = "typing";
+		typingEl.setAttribute("aria-label", "thinking");
+		typingEl.innerHTML = "<i></i><i></i><i></i>";
+	}
+	flow().appendChild(typingEl);
+	scrollDown();
+}
+
 // copy buttons, one delegated listener
 document.addEventListener("click", (e) => {
 	const b = e.target.closest?.(".code-head .copy");
 	if (!b) return;
 	e.preventDefault();
 	const code = b.getAttribute("data-code") || "";
+	const label = b.querySelector("span");
 	navigator.clipboard?.writeText(code).then(
-		() => { b.textContent = "copied"; setTimeout(() => (b.textContent = "copy"), 1200); },
-		() => { b.textContent = "copy failed"; },
+		() => { label.textContent = "Copied"; toast("Copied to clipboard"); setTimeout(() => (label.textContent = "Copy"), 1400); },
+		() => { label.textContent = "Failed"; setTimeout(() => (label.textContent = "Copy"), 1400); },
 	);
 });
 
@@ -367,21 +498,22 @@ async function exists(path) {
 }
 
 async function setupGuest() {
-	const ready = await exists(MARK);
-	if (ready) {
-		bootLog("guest already provisioned (kelir installed)");
-		return;
-	}
-	bootLog("installing bash, git, curl into the guest…");
-	const apk = await sh("sudo apk add --no-cache bash git curl 2>&1 | tail -2");
-	bootLog(apk.out.split("\n").slice(-1)[0] || "apk done");
-	bootLog("copying the kelir binary into ~/.local/bin…");
-	const cp = await sh("mkdir -p ~/.local/bin ~/.config/kelir && cp /opt/kelir/kelir ~/.local/bin/kelir && chmod +x ~/.local/bin/kelir && echo copied");
-	if (!cp.out.includes("copied")) throw new Error("could not install kelir: " + cp.out);
-	await sh(`cat > ~/.config/kelir/config.toml <<'EOF'\n${CONFIG_TOML}EOF`);
-	const ver = await sh("kelir --version");
-	bootLog("kelir ready: " + ver.out);
-	await sh(`touch ${MARK}`);
+	// bash, git, curl and kelir are baked into the image; only the per-user
+	// config lives on the data disk.
+	const ver = await sh("mkdir -p ~/.config/kelir && { [ -f ~/.config/kelir/config.toml ] || cat > ~/.config/kelir/config.toml <<'EOF'\n" + CONFIG_TOML + "EOF\n}; kelir --version");
+	if (ver.code !== 0) throw new Error("kelir is not in the image: " + ver.out);
+	const kelirVer = ver.out.split("\n").pop().trim();
+	bootLog("Agent ready · " + kelirVer);
+	try {
+		const info = await sh("uname -sr; uname -m; awk '/MemTotal/{printf \"%.0f\", $2/1024}' /proc/meminfo; echo; nproc");
+		const [kern, arch, mem, cpus] = info.out.split("\n");
+		const chip = (b, t) => `<span><b>${esc(b)}</b> ${esc(t)}</span>`;
+		const gb = Number(mem) >= 1000 ? `${(Number(mem) / 1024).toFixed(1).replace(/\.0$/, "")} GB` : `${mem} MB`;
+		$("specs").innerHTML = [
+			chip("kelir", kelirVer.replace(/^kelir\s*/, "")), chip(kern.split(" ")[0], kern.split(" ")[1] || ""),
+			chip(arch, "wasm"), chip(gb, "RAM"), chip(cpus, Number(cpus) === 1 ? "CPU" : "CPUs"),
+		].join("");
+	} catch {}
 }
 
 // ---- one turn ------------------------------------------------------------
@@ -391,13 +523,16 @@ async function runTurn(text) {
 	sendEl.disabled = true;
 	promptEl.disabled = true;
 	stopEl.classList.remove("hidden");
+	document.body.classList.add("busy");
 	clearEmpty();
 	addMessage("user", text);
 	turnFlow = null; // a fresh ordered container for this turn's agent output
 	setStatus("thinking…", "");
 	currentCallEls = new Map();
+	syncTyping();
 
 	const model = modelEl.value || cfg.defaultModel;
+	saveSettings({ model });
 	let agentBody = null; // the text element of the current step
 	let spokeInTurn = false; // the turn's first agent bubble carries the label
 	let failed = false;
@@ -405,6 +540,8 @@ async function runTurn(text) {
 	const env = {
 		OPENROUTER_API_KEY: cfg.key,
 		HOME: EMPTY,
+		// Direct mode: plain HTTP to a routed host, replayed by the page's fetch().
+		...(cfg.net === "fetch" ? { KELIR_BASE_URL: FETCH_BASE_URL } : {}),
 	};
 
 	try {
@@ -428,7 +565,7 @@ async function runTurn(text) {
 			}
 			switch (ev.type) {
 				case "session_started":
-					setStatus(`session ${String(ev.id).slice(-6)} · ${ev.model}`, "ok", `session ${String(ev.id).slice(-6)}`);
+					setStatus(`working · ${String(ev.model || "").split("/").pop()}`, "", "working");
 					break;
 				case "assistant": {
 					// One bubble per step, in order: earlier steps' text stays above
@@ -500,6 +637,7 @@ async function runTurn(text) {
 					const line = buf.slice(0, i);
 					buf = buf.slice(i + 1);
 					handleLine(line);
+					syncTyping();
 				}
 			}
 			if (buf.trim()) handleLine(buf);
@@ -522,6 +660,8 @@ async function runTurn(text) {
 		} catch {}
 		running = null;
 		busy = false;
+		document.body.classList.remove("busy");
+		syncTyping();
 		sendEl.disabled = false;
 		promptEl.disabled = false;
 		stopEl.classList.add("hidden");
@@ -540,6 +680,21 @@ function submit() {
 }
 
 sendEl.addEventListener("click", submit);
+$("suggest").addEventListener("click", (e) => {
+	const b = e.target.closest("button[data-prompt]");
+	if (!b || busy || !kernel) return;
+	promptEl.value = b.dataset.prompt;
+	submit();
+});
+const toBottomEl = $("to-bottom");
+$("main").addEventListener("scroll", () => toBottomEl.classList.toggle("show", !atBottom(220)), { passive: true });
+toBottomEl.addEventListener("click", () => scrollDown(true));
+$("set-eye").addEventListener("click", () => {
+	const k = $("set-key");
+	const show = k.type === "password";
+	k.type = show ? "text" : "password";
+	$("set-eye").querySelector("use").setAttribute("href", show ? "#i-eyeoff" : "#i-eye");
+});
 promptEl.addEventListener("keydown", (e) => {
 	if (e.key === "Enter" && !e.shiftKey) {
 		e.preventDefault();
@@ -565,8 +720,20 @@ modelEl.addEventListener("change", () => {
 	addNote(`model → ${modelEl.value}`);
 });
 
+let resetArmed = null;
 resetEl.addEventListener("click", async () => {
-	if (!confirm("Wipe the guest disk (installed kelir, packages, sessions) and boot clean?")) return;
+	// Two clicks instead of a browser confirm(): the first arms the button.
+	if (!resetArmed) {
+		resetEl.textContent = "Click again to wipe";
+		resetEl.classList.add("armed");
+		resetArmed = setTimeout(() => {
+			resetEl.textContent = "Reset";
+			resetEl.classList.remove("armed");
+			resetArmed = null;
+		}, 4000);
+		return;
+	}
+	clearTimeout(resetArmed);
 	// A new disk name is a new disk: the old one is left for the browser to collect.
 	localStorage.setItem(GEN_KEY, String(diskGen() + 1));
 	try {
@@ -575,23 +742,65 @@ resetEl.addEventListener("click", async () => {
 	location.reload();
 });
 
+// ---- models: OpenRouter's public list, straight from the page ------------
+async function freeModels() {
+	const res = await fetch("https://openrouter.ai/api/v1/models", { cache: "no-cache" });
+	if (!res.ok) throw new Error(`models: HTTP ${res.status}`);
+	const body = await res.json();
+	return (body.data || [])
+		.filter((m) => m.pricing?.prompt === "0" && m.pricing?.completion === "0")
+		.filter((m) => (m.supported_parameters || []).includes("tools"))
+		.filter((m) => !/lyria|clip|tts|whisper|audio/i.test(m.id))
+		.map((m) => ({ id: m.id, name: m.name || m.id }))
+		.sort((a, b) => (a.id === DEFAULT_MODEL ? -1 : b.id === DEFAULT_MODEL ? 1 : a.id.localeCompare(b.id)));
+}
+
+// The kernel reads the guest image lazily with Range requests. Hosts that lack
+// them (python -m http.server) get the whole file downloaded once, then served
+// to the kernel from a blob: URL, which does support Range.
+const IMAGE = "./assets/image.erofs";
+async function imageSource() {
+	try {
+		const probe = await fetch(IMAGE, { headers: { Range: "bytes=0-0" } });
+		await probe.body?.cancel();
+		if (probe.status === 206) return IMAGE;
+	} catch {}
+	bootLog("Downloading the guest image (this host has no Range support)");
+	const res = await fetch(IMAGE);
+	if (!res.ok) throw new Error(`image: HTTP ${res.status}`);
+	const total = Number(res.headers.get("content-length")) || 0;
+	const reader = res.body.getReader();
+	const parts = [];
+	let got = 0;
+	for (;;) {
+		const { value, done } = await reader.read();
+		if (done) break;
+		parts.push(value);
+		got += value.length;
+	}
+	if (total && got !== total) throw new Error(`image: got ${got} of ${total} bytes`);
+	bootLog(`Guest image ready · ${(got / 1e6).toFixed(1)} MB`);
+	return URL.createObjectURL(new Blob(parts));
+}
+
 // ---- boot ----------------------------------------------------------------
 async function main() {
-	bootLog("fetching config…");
-	let cfgRes;
+	const settings = loadSettings();
+	if (!settings.key) {
+		bootEl.classList.add("hidden");
+		setStatus("needs an API key", "err", "needs key");
+		openSettings({ required: true });
+		return;
+	}
+	cfg = { ...settings, defaultModel: settings.model || DEFAULT_MODEL, models: [] };
+	const wispUrl = wispUrlFor(settings);
+
+	bootLog("Loading the model list");
 	try {
-		cfgRes = await fetch("/api/config").then((r) => r.json());
+		cfg.models = await freeModels();
 	} catch (e) {
-		bootLog("config fetch failed: " + e.message, true);
-		setStatus("config error", "err");
-		return;
+		bootLog("Model list unavailable (" + (e.message || e) + "), using the default");
 	}
-	if (cfgRes.error) {
-		bootLog(cfgRes.error, true);
-		setStatus("no API key", "err");
-		return;
-	}
-	cfg = cfgRes;
 	modelEl.innerHTML = "";
 	for (const m of cfg.models) {
 		const o = document.createElement("option");
@@ -599,47 +808,58 @@ async function main() {
 		o.textContent = m.name;
 		modelEl.appendChild(o);
 	}
-	if (!cfg.models.length) {
+	if (!cfg.models.some((m) => m.id === cfg.defaultModel)) {
 		const o = document.createElement("option");
 		o.value = cfg.defaultModel;
 		o.textContent = cfg.defaultModel;
-		modelEl.appendChild(o);
+		modelEl.prepend(o);
 	}
 	modelEl.value = cfg.defaultModel;
 
-	bootLog("booting Linux (unkernel)…");
+	bootLog(`Starting the kernel · network: ${settings.net === "fetch" ? "direct (fetch)" : wispUrl}`);
 	const t0 = performance.now();
-	const wispUrl = new URL("/wisp/", location.href).href.replace(/^http/, "ws");
-	let kelirBytes;
+	let distro;
 	try {
-		kelirBytes = new Uint8Array(await (await fetch("/assets/kelir")).arrayBuffer());
-		bootLog(`kelir binary: ${(kelirBytes.length / 1e6).toFixed(1)} MB`);
+		distro = await imageSource();
 	} catch (e) {
-		bootLog("kelir download failed: " + e.message, true);
+		bootLog("guest image failed: " + (e.message || e), true);
 		setStatus("asset error", "err");
 		return;
 	}
+	const common = {
+		distro,
+		memoryMiB: 2048,
+		log: (m) => {
+			const s = String(m);
+			if (/error|fail/i.test(s)) bootLog(s, true);
+		},
+	};
 	try {
-		kernel = await createKernel({
-			distro: "/assets/alpine.erofs",
-			net: { kind: "net", backend: { kind: "wisp", servers: wispUrl } },
-			disks: [{ kind: "data", template: "bundled", backend: "opfs", name: `kwdata-g${diskGen()}` }],
-			worker: true,
-			memoryMiB: 2048,
-			mounts: { "/opt/kelir": { kelir: kelirBytes } },
-			log: (m) => {
-				const s = String(m);
-				if (/error|fail/i.test(s)) bootLog(s, true);
-			},
-		});
+		if (settings.net === "fetch") {
+			// A custom NetBackend is an object, and a worker can only build specs, so
+			// this mode runs the kernel on the page's thread (IndexedDB disk).
+			const backend = fetchBackend({ hosts: FETCH_HOSTS, log: (m) => console.debug(m) });
+			kernel = await createKernel({
+				...common,
+				net: new NetStack({ backend }),
+				disks: [{ kind: "data", template: "bundled", backend: "idb", name: `kwdata-g${diskGen()}` }],
+			});
+		} else {
+			kernel = await createKernel({
+				...common,
+				worker: true,
+				net: { kind: "net", backend: { kind: "wisp", servers: wispUrl } },
+				disks: [{ kind: "data", template: "bundled", backend: "opfs", name: `kwdata-g${diskGen()}` }],
+			});
+		}
 	} catch (e) {
 		bootLog("boot failed: " + (e && e.message ? e.message : e), true);
 		setStatus("boot failed", "err");
 		return;
 	}
-	bootLog(`kernel up in ${Math.round(performance.now() - t0)} ms`);
+	bootLog(`Kernel up in ${Math.round(performance.now() - t0)} ms`);
 
-	bootLog("checking the guest…");
+	bootLog("Preparing the guest");
 	try {
 		await setupGuest();
 	} catch (e) {
@@ -649,13 +869,18 @@ async function main() {
 	}
 
 	booted = true;
-	bootEl.classList.add("hidden");
+	document.body.classList.add("ready");
+	bootEl.classList.add("done");
 	promptEl.disabled = false;
 	sendEl.disabled = false;
+	modelEl.disabled = false;
 	setStatus("ready", "ok");
 	// Don't pop the on-screen keyboard on touch devices; the user taps the box.
 	if (window.matchMedia("(hover: hover)").matches) promptEl.focus();
-	window.__kelir = { kernel, runTurn, get busy() { return busy; } };
+	window.__kelir = { kernel, runTurn, cfg, get busy() { return busy; } };
 }
+
+// Render hooks for the UI tests and design review (no model needed).
+window.__kelirUi = { addMessage, addCall, updateCall, settleCall, addNote, clearEmpty, flow, resetFlow: () => { turnFlow = null; } };
 
 main();

@@ -1,3 +1,4 @@
+import { newSeededContext } from './seed.mjs';
 import { chromium, devices } from 'playwright-core';
 const EXE = process.env.CHROME_PATH || chromium.executablePath();
 const URL = process.env.APP_URL || 'http://127.0.0.1:8791/';
@@ -5,7 +6,7 @@ const browser = await chromium.launch({ executablePath: EXE, headless: true, arg
 
 // desktop sanity
 {
-  const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  const page = await (await newSeededContext(browser, { viewport: { width: 1440, height: 900 } })).newPage();
   await page.goto(URL, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.querySelector('#status')?.className === 'ok', { timeout: 240000 });
   const d = await page.evaluate(() => {
@@ -20,7 +21,7 @@ const browser = await chromium.launch({ executablePath: EXE, headless: true, arg
 
 // phone: simulate the on-screen keyboard by shrinking the visual viewport
 {
-  const ctx = await browser.newContext({ ...devices['iPhone 13'] });
+  const ctx = await newSeededContext(browser, { ...devices['iPhone 13'] });
   const page = await ctx.newPage();
   await page.goto(URL, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.querySelector('#status')?.className === 'ok', { timeout: 240000 });
