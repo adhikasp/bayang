@@ -12,15 +12,27 @@
 import { chromium } from "playwright-core";
 const URL = process.env.APP_URL || "http://127.0.0.1:8791/";
 const WISP = process.env.WISP || "ws://127.0.0.1:5001";
+// A REAL OpenCode Go credential, when one is exported to this file (never printed,
+// never committed): `opencode auth export opencode > /tmp/go-export.json`.
+// Without it the test still runs, but Go only refuses a fake token (401).
+import fs from "node:fs";
+const EXPORT = process.env.GO_EXPORT || "";
+let goAuth = { access: "fake-token", refresh: "rt", expires: Date.now() + 3600e3 };
+let real = false;
+if (EXPORT && fs.existsSync(EXPORT)) {
+	const entry = JSON.parse(fs.readFileSync(EXPORT, "utf8")).find((e) => e.integrationID === "opencode");
+	if (entry?.value?.access) { goAuth = { access: entry.value.access, refresh: entry.value.refresh, expires: entry.value.expires }; real = true; }
+}
+console.log("GO CREDENTIAL", real ? "real (opencode store)" : "fake");
 let bad = 0;
 const ok = (c, m, x = "") => { console.log((c ? "PASS " : "FAIL ") + m + (c ? "" : "  " + x)); if (!c) bad++; };
 const b = await chromium.launch({ executablePath: chromium.executablePath(), headless: true, args: ["--no-sandbox"] });
 const c = await b.newContext();
-await c.addInitScript((wisp) => {
-	localStorage.setItem("bayang.settings", JSON.stringify({ goAuth: { access: "fake-token", refresh: "rt", expires: Date.now() + 3600e3 } }));
+await c.addInitScript(([wisp, goAuth]) => {
+	localStorage.setItem("bayang.settings", JSON.stringify({ goAuth }));
 	localStorage.setItem("bayang.machines", JSON.stringify([{ id: "default", name: "Default", memMiB: 2048, cpus: 1, provider: "opencode-go", model: "deepseek-v4.1-flash", net: "custom", wisp, createdAt: 1, lastUsed: 1 }]));
 	localStorage.setItem("bayang.convos.default", JSON.stringify({ active: "browser", list: [{ id: "browser", title: "old", used: true, updated: 1 }] }));
-}, WISP);
+}, [WISP, goAuth]);
 const p = await c.newPage();
 const errs = []; p.on("pageerror", (e) => errs.push(e.message));
 await p.goto(URL, { waitUntil: "domcontentloaded" });
@@ -44,9 +56,19 @@ await p.click("#send");
 await p.waitForFunction(() => window.__kelir && window.__kelir.busy === true, { timeout: 20000 }).catch(() => {});
 await p.waitForFunction(() => !window.__kelir.busy, { timeout: 180000 });
 const log = await p.innerText("#log");
+// An error note is a `.note.err` row, not a word in the prose: count them.
+const errNotes = await p.evaluate(() => [...document.querySelectorAll("#log .turn-note.err")].map((e) => e.textContent.trim()));
 console.log("TRANSCRIPT\n" + log.slice(-900));
 ok(!/provider `openrouter`/.test(log), "no 'provider openrouter: missing API key' note");
-ok(/http 401/.test(log) || /Invalid credential/.test(log), "the turn reached Go and Go refused the fake token", log.slice(-400));
+console.log("ERROR NOTES", JSON.stringify(errNotes));
+if (real) {
+	ok(errNotes.length === 0, "a real Go turn ended with no error note", errNotes.join(" | "));
+	const answered = await p.evaluate(() => [...document.querySelectorAll("#log .msg.agent")].map((e) => e.textContent.trim()).filter(Boolean));
+	console.log("ANSWER", JSON.stringify(answered.slice(-2)));
+	ok(answered.length > 0 && answered.join(" ").trim().length > 0, "and kelir wrote an answer", JSON.stringify(answered));
+} else {
+	ok(errNotes.some((t) => /401|Invalid credential/.test(t)), "the turn reached Go and Go refused the fake token", errNotes.join(" | "));
+}
 const convos = await p.evaluate(() => window.__kelir.convos);
 console.log("CONVOS", JSON.stringify(convos.list.map((x) => [x.id, x.provider, x.model])));
 ok(convos.active !== "browser", "the turn went to a new chat, not the openrouter one", convos.active);

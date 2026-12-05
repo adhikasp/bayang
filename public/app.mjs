@@ -1498,6 +1498,9 @@ function createRenderer({ live = true } = {}) {
 // ---- one turn ------------------------------------------------------------
 async function runTurn(text) {
 	if (busy) return;
+	// Taken before the first await below (reading the chat's session log): a second
+	// tap during it must not start a second turn.
+	busy = true;
 	// A chat belongs to the provider and model its kelir session was created with:
 	// kelir takes both from the session log and ignores --provider/--model on a
 	// resume. So once the machine has moved on, this chat is continued as a new
@@ -1510,8 +1513,12 @@ async function runTurn(text) {
 		? { provider: active.provider, model: active.model }
 		: null;
 	// A chat from before the pair was recorded: its session log is the only place
-	// that says which provider it ran on.
-	const known = pin || (active && active.used ? await sessionPin(active.id) : null);
+	// that says which provider it ran on. A guest that cannot answer must not stop
+	// the turn: kelir resumes the same session it would have anyway.
+	let known = pin;
+	if (!known && active && active.used) {
+		try { known = await sessionPin(active.id); } catch {}
+	}
 	if (known && (known.provider !== cfg.provider || (known.model && known.model !== model))) {
 		active.provider = known.provider;
 		if (known.model) active.model = known.model;
@@ -1523,7 +1530,6 @@ async function runTurn(text) {
 		paintConvos();
 		toast(`New chat: this machine is on ${providerLabel(cfg.provider)} now, the old one was ${providerLabel(known.provider)}`);
 	}
-	busy = true;
 	paintConvos();
 	sendEl.disabled = true;
 	promptEl.disabled = true;
