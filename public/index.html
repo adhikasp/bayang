@@ -141,6 +141,11 @@
 				<div class="field" id="key-field">
 					<span class="lbl">OpenRouter</span>
 					<p id="or-status" class="or-status hidden"></p>
+					<div id="or-connected" class="or-actions hidden">
+						<button type="button" id="or-replace" class="btn small">Replace key</button>
+						<button type="button" id="or-disconnect" class="btn small danger">Disconnect</button>
+					</div>
+					<div id="or-setup">
 					<button type="button" id="or-connect" class="btn primary full">Connect OpenRouter</button>
 					<small>One click, no key to copy: you sign in on openrouter.ai and it hands this page a key labelled <code>bayang</code>, capped at <b>$0.01</b> and expiring in <b>7 days</b>. Free models need no credit, so that cap is plenty; if the key ever leaks it cannot spend and dies on its own. Revoke it any time from <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">openrouter.ai/settings/keys</a>.</small>
 					<div class="or-alt">
@@ -157,6 +162,8 @@
 							</div>
 							<button type="button" id="or-paste-go" class="btn">Use this code</button>
 						</div>
+					</div>
+					<button type="button" id="or-keep" class="linkish hidden">Keep the current key</button>
 					</div>
 				</div>
 				<div class="field hidden" id="local-field">

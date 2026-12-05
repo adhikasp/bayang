@@ -289,6 +289,26 @@ async function paintLocalState() {
 	$("local-tag").textContent = cached ? "ready" : "download";
 	$("local-remove").classList.toggle("hidden", !cached);
 }
+// With a key saved there is nothing to connect: show its status and the two
+// things you can do with it. Setup (connect / paste) only shows without a key
+// or after "Replace key".
+function paintKey(replacing = false) {
+	const has = !!$("set-key").value.trim();
+	$("or-connected").classList.toggle("hidden", !has || replacing);
+	$("or-setup").classList.toggle("hidden", has && !replacing);
+	$("or-keep").classList.toggle("hidden", !(has && replacing));
+	if (!has) showOrStatus("");
+}
+$("or-replace").addEventListener("click", () => { showOrStatus(""); paintKey(true); });
+$("or-keep").addEventListener("click", () => {
+	paintKey(false);
+	describeKey($("set-key").value.trim()).then((k) => showOrStatus(k.text, k.cls));
+});
+$("or-disconnect").addEventListener("click", () => {
+	$("set-key").value = "";
+	paintKey(false);
+	toast("Key removed from this form. Save to apply.");
+});
 function paintSource() {
 	const local = sourceOf() === "local";
 	$("key-field").classList.toggle("hidden", local);
@@ -334,6 +354,7 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	} else {
 		showOrStatus("");
 	}
+	paintKey(false);
 	$("set-wisp").disabled = s.net !== "custom";
 	paintWispHelp();
 	// A required first run and the local-network grant are both a dead end only
