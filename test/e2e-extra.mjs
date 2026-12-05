@@ -12,10 +12,10 @@ const ready = () => page.waitForFunction(() => document.querySelector("#status")
 
 // a) first run: no key -> dialog
 await page.goto(URL);
-await page.waitForSelector("dialog#settings[open]", { timeout: 30000 });
+await page.waitForSelector("#settings[open]", { timeout: 30000 });
 ok(/key/i.test(await page.innerText("#status")), "status asks for a key");
 await page.keyboard.press("Escape");
-ok(await page.evaluate(() => document.querySelector("dialog#settings").open), "dialog is not dismissable without a key");
+ok(await page.evaluate(() => document.querySelector("#settings").hasAttribute("open")), "dialog is not dismissable without a key");
 await page.fill("#set-key", "");
 await page.click("#set-save");
 ok(await page.evaluate(() => !!document.querySelector("#settings .err")), "empty key is rejected");

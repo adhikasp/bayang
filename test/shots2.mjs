@@ -9,7 +9,7 @@ const b = await chromium.launch({ executablePath: chromium.executablePath(), hea
 // first run, unseeded
 for (const [n, o] of [["desktop", { viewport: { width: 1280, height: 800 } }], ["mobile", devices["iPhone 13"]]]) {
 	const c = await b.newContext(o); const p = await c.newPage();
-	await p.goto(URL); await p.waitForSelector("dialog#settings[open]"); await p.waitForTimeout(500);
+	await p.goto(URL); await p.waitForSelector("#settings[open]"); await p.waitForTimeout(500);
 	await p.screenshot({ path: `${OUT}/first-${n}.png` }); await c.close();
 }
 // wisp mode empty state (desktop)

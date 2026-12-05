@@ -432,16 +432,40 @@ textarea#prompt:disabled { opacity: .55; }
 #bootlog div.err::before { content: "✕"; color: var(--err); }
 
 /* ---------- settings ---------- */
-dialog#settings {
-	padding: 0; width: min(540px, calc(100vw - 24px)); max-height: calc(var(--app-h) - 24px); overflow: auto;
-	background: var(--surface); color: var(--text); border: 0; border-radius: var(--r-xl); box-shadow: var(--shadow-pop);
+body.view-settings > main, body.view-settings > footer { display: none; }
+#settings { flex: 1 1 auto; min-height: 0; display: flex; justify-content: center; animation: rise .28s var(--ease) both; }
+#settings.hidden { display: none; }
+#settings-form { display: flex; flex-direction: column; width: min(940px, 100%); min-height: 0; padding: 0 18px; }
+.set-top { flex: 0 0 auto; padding-top: 26px; }
+.set-nav { display: flex; flex-direction: column; gap: 4px; }
+.set-nav button {
+	display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 14px; border: 0; border-radius: var(--r-md);
+	background: transparent; color: var(--text-2); font: 600 14px var(--font); text-align: left; cursor: pointer; transition: background .15s, color .15s;
 }
-dialog#settings[open] { animation: pop .28s var(--ease) both; }
-dialog#settings::backdrop { background: rgba(14, 7, 2, .68); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); animation: fade .25s both; }
+.set-nav button:hover { background: var(--surface-2); color: var(--text); }
+.set-nav button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.set-nav .icon { width: 18px; height: 18px; flex: 0 0 auto; }
+.set-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 2px 20px; }
+.set-panel h3 { margin: 0 0 4px; font-size: 20px; letter-spacing: -.02em; }
+.set-lead { margin: 0 0 22px; font-size: 13.5px; color: var(--dim); }
+.set-panel .field-note { margin: 0 0 16px; }
+@media (min-width: 761px) {
+	#settings-form { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; column-gap: 40px; }
+	.set-top { grid-row: 1; grid-column: 1; padding-top: 34px; }
+	.set-body { grid-row: 1; grid-column: 2; padding-top: 34px; }
+	.actions { grid-row: 2; grid-column: 2; }
+}
+@media (max-width: 760px) {
+	.set-top { padding-top: 16px; }
+	.set-nav { flex-direction: row; gap: 6px; padding: 4px 0 12px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+	.set-nav button { flex: 1 1 0; justify-content: center; padding: 0 8px; height: 40px; }
+	.set-body { padding-top: 0; }
+	.dlg-head { margin-bottom: 12px; }
+}
 @keyframes pop { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
-#settings-form { padding: 22px; }
 .dlg-head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+#set-back { margin-right: -4px; }
 .dlg-head .mark { width: 34px; height: 34px; }
 .dlg-head h2 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
 .dlg-head p { margin: 0; font-size: 12.5px; color: var(--dim); }
@@ -483,7 +507,7 @@ dialog#settings::backdrop { background: rgba(14, 7, 2, .68); backdrop-filter: bl
 #settings .code { margin: 0; }
 #settings .code pre { padding: 10px 14px; font-size: 12.4px; }
 #settings .code-head { padding: 4px 6px 4px 12px; }
-.actions { display: flex; justify-content: flex-end; gap: 10px; margin: 4px -22px -22px; padding: 14px 22px 22px; position: sticky; bottom: 0; background: linear-gradient(180deg, transparent, var(--surface) 28%); }
+.actions { flex: 0 0 auto; display: flex; justify-content: flex-end; gap: 10px; padding: 14px 0 calc(16px + var(--safe-b)); border-top: 1px solid var(--line); background: transparent; }
 .btn { height: 42px; padding: 0 18px; border-radius: 12px; font-weight: 600; font-size: 14px; border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); transition: background .15s, transform .15s, filter .15s; }
 .btn:hover { background: var(--surface-3); }
 .btn:active { transform: scale(.98); }
@@ -529,8 +553,7 @@ dialog#settings::backdrop { background: rgba(14, 7, 2, .68); backdrop-filter: bl
 	.specs { margin-bottom: 18px; gap: 6px; }
 	.specs span:nth-child(n+4) { display: none; }
 	textarea#prompt { min-height: 40px; padding-top: 9px; }
-	#settings-form { padding: 18px; }
-	.actions { margin: 4px -18px -18px; padding: 14px 18px 18px; }
+	#settings-form { padding: 0 14px; }
 	.call .head { padding: 9px 10px; }
 	.call .out-in { margin: 0 8px 8px; }
 }
@@ -622,3 +645,4 @@ body.busy .box { border-color: var(--accent-line); }
 	text-underline-offset: 2px; cursor: pointer;
 }
 .linkish:hover { filter: brightness(1.1); }
+body.view-settings #settings-btn { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }

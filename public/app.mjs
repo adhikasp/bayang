@@ -293,6 +293,7 @@ function paintSource() {
 	const local = sourceOf() === "local";
 	$("key-field").classList.toggle("hidden", local);
 	$("net-field").classList.toggle("hidden", local);
+	$("net-local-note").classList.toggle("hidden", !local);
 	$("local-field").classList.toggle("hidden", !local);
 	if (local) paintLocalState();
 }
@@ -301,6 +302,24 @@ $("local-remove").addEventListener("click", async () => {
 	try { await (await loadLocalLlm()).removeCached(); } catch (e) { toast("Could not remove: " + (e.message || e)); }
 	paintLocalState();
 });
+// Settings is a page of its own (not a modal): it takes the place of the
+// transcript and the composer, with a category list beside it (tabs on phones).
+const isSettingsOpen = () => settingsEl.hasAttribute("open");
+function showTab(name) {
+	for (const b of settingsEl.querySelectorAll("#set-nav button")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+	for (const p of settingsEl.querySelectorAll(".set-panel")) p.classList.toggle("hidden", p.dataset.panel !== name);
+	settingsEl.querySelector(".set-body").scrollTop = 0;
+}
+$("set-nav").addEventListener("click", (e) => {
+	const b = e.target.closest("button[data-tab]");
+	if (b) showTab(b.dataset.tab);
+});
+function closeSettings() {
+	settingsEl.removeAttribute("open");
+	settingsEl.classList.add("hidden");
+	document.body.classList.remove("view-settings");
+	$("set-back").classList.add("hidden");
+}
 function openSettings({ required = false, localNetwork = false } = {}) {
 	const s = loadSettings();
 	for (const r of settingsEl.querySelectorAll('input[name="src"]')) r.checked = r.value === s.provider;
@@ -320,6 +339,8 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	// A required first run and the local-network grant are both a dead end only
 	// through the button: no Cancel, no disk reset, no Escape (see below).
 	$("set-cancel").classList.toggle("hidden", required || localNetwork);
+	$("set-nav").classList.toggle("hidden", required || localNetwork);
+	showTab(localNetwork ? "network" : "model");
 	resetEl.closest(".field").classList.toggle("hidden", required || localNetwork);
 	$("dlg-title").textContent = localNetwork ? "One more click" : required ? "Welcome to kelir" : "Settings";
 	$("dlg-sub").textContent = localNetwork ? "Allow this page to reach the Wisp on your machine" : required ? "Choose how your agent thinks" : "Stored in this browser only";
@@ -327,7 +348,10 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	settingsEl.dataset.required = required ? "1" : "";
 	settingsEl.dataset.localNetwork = localNetwork ? "1" : "";
 	document.querySelector("#settings .err")?.remove();
-	if (!settingsEl.open) settingsEl.showModal();
+	settingsEl.setAttribute("open", "");
+	settingsEl.classList.remove("hidden");
+	document.body.classList.add("view-settings");
+	$("set-back").classList.toggle("hidden", required || localNetwork);
 	setTimeout(() => (localNetwork ? $("set-save") : sourceOf() === "local" ? settingsEl.querySelector('input[name="src"]:checked') : $("set-key"))?.focus(), 30);
 }
 for (const r of settingsEl.querySelectorAll('input[name="net"]')) {
@@ -349,9 +373,13 @@ $("settings-btn").addEventListener("click", () => {
 		askLocalNetwork($("set-wisp").value.trim());
 	}
 });
-$("set-cancel").addEventListener("click", () => settingsEl.close());
-settingsEl.addEventListener("cancel", (e) => {
-	if (settingsEl.dataset.required || settingsEl.dataset.localNetwork) e.preventDefault();
+const leaveSettings = () => {
+	if (isSettingsOpen() && !settingsEl.dataset.required && !settingsEl.dataset.localNetwork) closeSettings();
+};
+$("set-cancel").addEventListener("click", leaveSettings);
+$("set-back").addEventListener("click", leaveSettings);
+document.addEventListener("keydown", (e) => {
+	if (e.key === "Escape" && isSettingsOpen()) leaveSettings();
 });
 $("settings-form").addEventListener("submit", (e) => {
 	e.preventDefault();
@@ -370,6 +398,7 @@ $("settings-form").addEventListener("submit", (e) => {
 		p.className = "err";
 		p.textContent = problem;
 		$("settings-form").querySelector(".actions").before(p);
+		showTab(/Wisp|ws/.test(problem) ? "network" : "model");
 		return;
 	}
 	// Switching source drops the other source's saved model id.
@@ -381,7 +410,7 @@ $("settings-form").addEventListener("submit", (e) => {
 	if (settingsEl.dataset.localNetwork) {
 		settingsEl.dataset.localNetwork = "";
 		askLocalNetwork(wisp);
-		settingsEl.close();
+		closeSettings();
 		boot(loadSettings());
 		return;
 	}
