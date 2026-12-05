@@ -3,15 +3,20 @@
 <head>
 <meta charset="utf-8" />
 <script>
-	// Any static host works: if it did not send COOP/COEP (python -m http.server,
-	// GitHub Pages, …) a service worker adds them, then the page reloads once.
+	// The service worker is always registered: it carries the Android share
+	// target and the notification click handler. On a host that did not send
+	// COOP/COEP (python -m http.server, GitHub Pages, …) it also adds them, and
+	// then the page reloads once into a cross-origin-isolated context.
 	(function () {
-		if (window.crossOriginIsolated || !window.isSecureContext || !("serviceWorker" in navigator)) return;
-		if (sessionStorage.getItem("coi-tried")) return;
-		sessionStorage.setItem("coi-tried", "1");
-		navigator.serviceWorker.register("./coi-sw.js").then(function (r) {
+		if (!("serviceWorker" in navigator)) return;
+		navigator.serviceWorker.register("./sw.js", { scope: "./" }).then(function (r) {
+			if (window.crossOriginIsolated || !window.isSecureContext) return;
+			if (sessionStorage.getItem("coi-tried")) return;
+			sessionStorage.setItem("coi-tried", "1");
 			var done = function () { location.reload(); };
+			if (navigator.serviceWorker.controller) return done();
 			if (r.active) return done();
+			navigator.serviceWorker.addEventListener("controllerchange", done, { once: true });
 			var w = r.installing || r.waiting;
 			if (w) w.addEventListener("statechange", function () { if (w.state === "activated") done(); });
 		}).catch(function () {});
@@ -21,6 +26,12 @@
 <meta name="color-scheme" content="dark light" />
 <meta name="theme-color" content="#0f0a07" media="(prefers-color-scheme: dark)" />
 <meta name="theme-color" content="#f3e8d0" media="(prefers-color-scheme: light)" />
+<link rel="manifest" href="./manifest.webmanifest" />
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+<link rel="mask-icon" href="./icons/icon.svg" color="#ea8a38" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="bayang" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="description" content="A full AI agent running entirely in your browser: kelir, with its own sandboxed Linux machine in the tab. No server, nothing to install." />
 <title>bayang · an AI agent that runs in your browser</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f6cc72'/%3E%3Cstop offset='1' stop-color='%23ea8a38'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cg transform='translate(7.4 4.2) scale(.36)'%3E%3Cpath fill-rule='evenodd' fill='%232a1706' d='M24 2 C26 10 36 14 41 26 C45 38 45 54 41 62 L7 62 C3 54 3 38 7 26 C12 14 22 10 24 2 Z M17 62 V47 C17 41 20 38 24 38 C28 38 31 41 31 47 V62 Z'/%3E%3C/g%3E%3C/svg%3E" />
@@ -57,6 +68,7 @@
 <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></symbol>
 <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol>
 <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/><path d="M8 22h8"/></symbol>
 </svg>
 <header>
 	<button id="menu-btn" class="icon-btn" type="button" title="Conversations" aria-label="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
@@ -114,6 +126,7 @@
 					<select id="model" title="OpenRouter model (free, tool-capable)" aria-label="Model" disabled></select>
 					<svg class="icon" aria-hidden="true"><use href="#i-chevd"/></svg>
 				</span>
+				<button id="mic" class="icon-btn mic hidden" type="button" title="Dictate" aria-label="Dictate" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg></button>
 				<span class="send-wrap">
 					<button id="send" class="send-btn" type="button" title="Send" aria-label="Send" disabled><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button>
 					<button id="stop" class="send-btn hidden" type="button" title="Stop" aria-label="Stop"><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg></button>
@@ -240,6 +253,19 @@
 					</div>
 					<small id="machine-form-note"></small>
 					<button type="button" id="machine-new" class="btn primary">New machine &amp; switch</button>
+				</div>
+				<div class="field">
+					<span class="lbl">Storage &amp; files</span>
+					<div class="dz">
+						<div><b id="storage-line">Checking browser storage…</b><small id="storage-note">Disks and chat indexes live in this browser profile.</small></div>
+						<button type="button" id="storage-persist" class="btn small">Keep my disks</button>
+					</div>
+					<div class="file-actions">
+						<button type="button" id="home-export" class="btn small">Export home</button>
+						<button type="button" id="home-import" class="btn small">Import home…</button>
+						<input id="home-import-file" type="file" accept=".gz,.tgz,application/gzip" hidden />
+					</div>
+					<p class="field-note"><small>Export writes <code>/home/user</code> as a <code>.tar.gz</code> — your files, chats and kelir config. Import extracts one back into the active machine (up to 32 MB).</small></p>
 				</div>
 			</div>
 		</div>

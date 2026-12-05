@@ -1422,6 +1422,17 @@ function createRenderer({ live = true } = {}) {
 			case "session_started":
 				if (live) setStatus(`working · ${String(ev.model || "").split("/").pop()}`, "", "working");
 				break;
+			case "step_started": {
+				// The model a request actually went to: the chat remembers it so the next
+				// turn asks for the same one instead of restarting the chat.
+				const cur = convoById(convos.active);
+				if (ev.model && cur && (cur.model !== ev.model || cur.provider !== (ev.provider || cfg.provider))) {
+					cur.model = ev.model;
+					cur.provider = ev.provider || cfg.provider;
+					saveConvos();
+				}
+				break;
+			}
 			case "assistant": {
 				// One bubble per step, in order: earlier steps' text stays above
 				// the tool calls they produced, then the next step writes below them.
@@ -1486,6 +1497,31 @@ function createRenderer({ live = true } = {}) {
 // ---- one turn ------------------------------------------------------------
 async function runTurn(text) {
 	if (busy) return;
+	// A chat belongs to the provider and model its kelir session was created with:
+	// kelir takes both from the session log and ignores --provider/--model on a
+	// resume. So once the machine has moved on, this chat is continued as a new
+	// one (a new session) and the old transcript stays in the drawer. Continuing
+	// in place would keep calling the provider the session began with — with an
+	// empty key when that was OpenRouter and the page is now on OpenCode Go.
+	const model = modelEl.value || cfg.defaultModel;
+	const active = convoById(convos.active);
+	const pin = active && active.used && active.provider
+		? { provider: active.provider, model: active.model }
+		: null;
+	// A chat from before the pair was recorded: its session log is the only place
+	// that says which provider it ran on.
+	const known = pin || (active && active.used ? await sessionPin(active.id) : null);
+	if (known && (known.provider !== cfg.provider || (known.model && known.model !== model))) {
+		active.provider = known.provider;
+		if (known.model) active.model = known.model;
+		const fresh = { id: newConvoId(), title: "", used: false, updated: Date.now(), provider: cfg.provider, model };
+		convos.list.unshift(fresh);
+		convos.active = fresh.id;
+		saveConvos();
+		resetLog();
+		paintConvos();
+		toast(`New chat: this machine is on ${providerLabel(cfg.provider)} now, the old one was ${providerLabel(known.provider)}`);
+	}
 	busy = true;
 	paintConvos();
 	sendEl.disabled = true;
@@ -1500,8 +1536,11 @@ async function runTurn(text) {
 	currentCallEls = new Map();
 	syncTyping();
 
-	const model = modelEl.value || cfg.defaultModel;
 	if (cfg.provider !== "local") saveSettings({ model });
+	// Remember what this session is being written with; step_started corrects it
+	// to what the request really used.
+	const c = convoById(convos.active);
+	if (c) { c.provider = cfg.provider; c.model = model; saveConvos(); }
 	const renderer = createRenderer();
 
 	let goKey = "";
@@ -1653,6 +1692,9 @@ function loadConvos() {
 	return { active: "browser", list: [{ id: "browser", title: "", used: true, updated: Date.now() }] };
 }
 let convos = loadConvos();
+// A chat carries the provider and model its kelir session was created with: kelir
+// keeps both from the log and ignores --provider/--model on a resume, so that
+// pair is what the next turn has to compare against.
 const saveConvos = () => localStorage.setItem(convosKeyFor(activeMachineId), JSON.stringify(convos));
 const convoById = (id) => convos.list.find((x) => x.id === id);
 const convoTitle = (c) => c.title || "New chat";
@@ -1664,6 +1706,7 @@ function touchConvo(text) {
 	const c = convoById(convos.active);
 	if (!c) return;
 	if (!c.title) c.title = text.replace(/\s+/g, " ").trim().slice(0, 60);
+	if (!c.provider && cfg) { c.provider = cfg.provider; c.model = modelEl.value || cfg.defaultModel; }
 	c.used = true;
 	c.updated = Date.now();
 	convos.list.sort((a, b) => b.updated - a.updated);
@@ -1717,6 +1760,22 @@ function setDrawer(open) {
 }
 
 // Read a conversation's log back out of the guest and draw it.
+/** The provider and model a chat's kelir session really used, from its event log
+ * (the last request the log recorded: a model verb can swap both mid-session).
+ * `null` when the chat has no session yet. This is what a resume would use, so
+ * it is what the next turn has to compare against. */
+async function sessionPin(id) {
+	const r = await sh(`n="${STATE_DIR}/names/${id}"; [ -f "$n" ] || exit 3; s=$(${SESSION_OF} "$n"); cat "${STATE_DIR}/sessions/$s/events.jsonl" 2>/dev/null`);
+	if (r.code !== 0 || !r.out) return null;
+	let pin = null;
+	for (const line of r.out.split("\n")) {
+		let ev;
+		try { ev = JSON.parse(line); } catch { continue; }
+		if ((ev.type === "session_started" || ev.type === "step_started") && ev.provider) pin = { provider: ev.provider, model: ev.model || pin?.model || "" };
+	}
+	return pin;
+}
+
 async function replayConvo(id) {
 	resetLog();
 	const c = convoById(id);
@@ -1729,6 +1788,21 @@ async function replayConvo(id) {
 		return;
 	}
 	if (r.code !== 0 || !r.out) return;
+	for (const line of r.out.split("\n")) {
+		let ev;
+		try { ev = JSON.parse(line); } catch { continue; }
+		if ((ev.type === "session_started" || ev.type === "step_started") && ev.provider) {
+			c.provider = ev.provider;
+			if (ev.model) c.model = ev.model;
+		}
+	}
+	saveConvos();
+	// The composer follows this chat's own model, so the next turn asks for it
+	// instead of the model list's default (which would look like a model change).
+	if (cfg && c.provider === cfg.provider && c.model && modelEl.value !== c.model && [...modelEl.options].some((o) => o.value === c.model)) {
+		modelEl.value = c.model;
+		cfg.defaultModel = c.model;
+	}
 	const renderer = createRenderer({ live: false });
 	for (const line of r.out.split("\n")) renderer.handle(line);
 	turnFlow = null;
@@ -2029,6 +2103,10 @@ async function boot(settings) {
 		o.textContent = cfg.defaultModel;
 		modelEl.prepend(o);
 	}
+	// The model this chat last ran, when this provider still offers it: kelir keeps
+	// the log's model, so showing the list's default would restart the chat.
+	const pins = convoById(convos.active);
+	if (pins && pins.provider === settings.provider && pins.model && cfg.models.some((m) => m.id === pins.model)) cfg.defaultModel = pins.model;
 	modelEl.value = cfg.defaultModel;
 
 	bootLog(`Starting the kernel · network: ${local ? "on-device model only" : settings.net === "fetch" ? "direct (fetch)" : wispUrl}`);
