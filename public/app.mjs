@@ -352,7 +352,8 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	settingsEl.classList.remove("hidden");
 	document.body.classList.add("view-settings");
 	$("set-back").classList.toggle("hidden", required || localNetwork);
-	setTimeout(() => (localNetwork ? $("set-save") : sourceOf() === "local" ? settingsEl.querySelector('input[name="src"]:checked') : $("set-key"))?.focus(), 30);
+	// No autofocus (it popped the keyboard on phones); only the one-click grant needs focus.
+	if (localNetwork) setTimeout(() => $("set-save")?.focus(), 30);
 }
 for (const r of settingsEl.querySelectorAll('input[name="net"]')) {
 	r.addEventListener("change", () => { $("set-wisp").disabled = r.value !== "custom" || !r.checked; paintWispHelp(); });
