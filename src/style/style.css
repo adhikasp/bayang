@@ -2873,3 +2873,226 @@ body:not(.view-settings) #log {
 	white-space: nowrap;
 	flex: 0 0 auto;
 }
+
+/* ================= polish pass (2026-12-06) =================
+   Quieter chrome, one clear primary action per screen, a serif voice for the
+   headline (the shadow-play programme), flatter tool cards. Appended last so it
+   wins the cascade; nothing above needs to change. */
+
+/* --- sidebar: calm, a list not a billboard --- */
+@media (min-width: 761px) {
+	.drawer {
+		background: color-mix(in srgb, var(--surface) 55%, var(--bg));
+		padding: 14px 10px;
+		gap: 14px;
+	}
+}
+.drawer-head .btn.primary {
+	height: 38px;
+	border: 1px solid var(--line-strong);
+	background: transparent;
+	color: var(--text);
+	box-shadow: none;
+	font-weight: 550;
+	font-size: 13.5px;
+	justify-content: flex-start;
+	padding: 0 12px;
+	gap: 9px;
+}
+.drawer-head .btn.primary .icon {
+	color: var(--accent);
+	width: 16px;
+	height: 16px;
+}
+.drawer-head .btn.primary:hover {
+	background: var(--surface-2);
+	border-color: var(--accent-line);
+	filter: none;
+}
+.convo-list::before {
+	content: "Chats";
+	padding: 0 12px 6px;
+	font: 600 11px var(--font);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--dim);
+}
+.convo {
+	position: relative;
+	border-radius: 9px;
+}
+.convo.active {
+	background: var(--accent-soft);
+	border-color: transparent;
+}
+.convo.active::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 9px;
+	bottom: 9px;
+	width: 2.5px;
+	border-radius: 2px;
+	background: var(--accent);
+}
+.convo-pick {
+	font-size: 13.5px;
+}
+body:has(#boot:not(.done)) .drawer-head .btn,
+body:has(#boot:not(.done)) .convo-list {
+	opacity: 0.4;
+	pointer-events: none;
+}
+
+/* --- header: hairline, no glow --- */
+.mark {
+	filter: none;
+}
+.brand h1 {
+	font-size: 14.5px;
+	letter-spacing: -0.005em;
+}
+
+/* --- hero: editorial headline, tidy spec line, lighter cards --- */
+#empty {
+	max-width: 660px;
+}
+#empty h2 {
+	font-family: var(--serif);
+	font-weight: 600;
+	font-size: clamp(28px, 5.2vw, 42px);
+	line-height: 1.12;
+	letter-spacing: -0.02em;
+	margin-bottom: 14px;
+}
+#empty h2 em {
+	font-style: italic;
+	font-weight: 500;
+	background: none;
+	-webkit-background-clip: initial;
+	background-clip: initial;
+	color: var(--accent);
+}
+#empty p {
+	font-size: 15.5px;
+	line-height: 1.55;
+	max-width: 44ch;
+	margin-bottom: 20px;
+}
+.specs {
+	gap: 4px 6px;
+	margin-bottom: 28px;
+}
+.specs span {
+	border: 0;
+	background: transparent;
+	padding: 2px 4px;
+	font-size: 11.5px;
+	color: var(--dim);
+}
+.specs span + span::before {
+	content: "·";
+	margin-right: 10px;
+	color: var(--line-strong);
+}
+.specs b {
+	color: var(--text-2);
+	font-weight: 600;
+}
+.suggest button {
+	padding: 14px 16px;
+	background: transparent;
+	border-color: var(--line-strong);
+	border-radius: 14px;
+}
+.suggest button:hover {
+	background: var(--surface);
+	box-shadow: none;
+	transform: none;
+	border-color: var(--accent-line);
+}
+.suggest .s-ico {
+	background: transparent;
+	border: 1px solid var(--line-strong);
+	color: var(--accent);
+	border-radius: 8px;
+}
+.suggest .s-t {
+	font-size: 14px;
+	font-weight: 600;
+}
+
+/* --- composer: one soft surface --- */
+.box {
+	border-color: var(--line-strong);
+	box-shadow: 0 12px 32px -18px rgba(0, 0, 0, 0.7);
+	border-radius: 20px;
+}
+.box:focus-within {
+	border-color: var(--accent-line);
+	box-shadow:
+		0 12px 32px -18px rgba(0, 0, 0, 0.7),
+		0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+/* --- conversation: calmer bubble, flatter tool cards --- */
+.msg.user .body {
+	background: var(--surface-2);
+	border: 1px solid var(--line-strong);
+	border-radius: 18px 18px 5px 18px;
+	box-shadow: none;
+	color: var(--text);
+}
+.call {
+	background: transparent;
+	border-color: var(--line-strong);
+}
+.call .out-in {
+	margin: 0;
+	border: 0;
+	border-top: 1px solid var(--line);
+	border-radius: 0;
+	background: var(--code-bg);
+}
+.call .head {
+	min-height: 40px;
+}
+.call.open {
+	box-shadow: none;
+	border-color: var(--accent-line);
+}
+
+/* --- buttons: primary stays gold but flat, no halo --- */
+.btn.primary {
+	box-shadow: none;
+}
+.btn.primary:hover {
+	filter: brightness(1.06);
+}
+
+/* --- mobile --- */
+@media (max-width: 640px) {
+	#empty h2 {
+		font-size: 30px;
+	}
+	.suggest {
+		gap: 8px;
+	}
+	.suggest button {
+		padding: 12px 14px;
+		align-items: center;
+	}
+	.suggest .s-ico {
+		width: 32px;
+		height: 32px;
+	}
+	.specs {
+		margin-bottom: 20px;
+	}
+}
+.lamp {
+	opacity: 0.6;
+}
+.opt:has(input:checked) {
+	box-shadow: none;
+}
