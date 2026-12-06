@@ -93,7 +93,14 @@ const DEFAULT_MODEL = "stealth/tinsel-alpha";
 const GO_DEFAULT_MODEL = "deepseek-v4.1-flash";
 const GO_MODELS_URL = "https://opencode.ai/inference/go/v1/models"; // answers CORS *, no key needed
 // Guest-visible plain-HTTP host -> the https origin the page's fetch() replays it against.
-const FETCH_HOSTS = { "openrouter.ai": "https://openrouter.ai" };
+// "free.bayang" is the keyless free-trial provider: bayang's own backend (server/free-proxy.py on gatotkaca) holds a
+// $0-limit OpenRouter key and relays only :free models. Always the public origin, so a dev copy shares the same trial.
+const FREE_ORIGIN = globalThis.__bayangFreeOrigin || "https://bayang.adhikasp.id/free";
+const FETCH_HOSTS = { "openrouter.ai": "https://openrouter.ai", "free.bayang": FREE_ORIGIN };
+const FREE_BASE_URL = "http://free.bayang/v1";
+const FREE_DEFAULT_MODEL = "recursive/flint-v1.1:free";
+// kelir only knows its own providers: a free-trial chat is an "openrouter" session to it, with another base URL and key.
+const kelirProvider = (p) => (p === "free" ? "openrouter" : p);
 const FETCH_BASE_URL = "http://openrouter.ai/api/v1";
 // The on-device model (wllama in this tab) lives in its own module, loaded only when chosen.
 const GUEST_MIB_LOCAL = 768; // leave room in the tab for the model's own memory
@@ -137,7 +144,7 @@ function sanitizeMachine(m) {
 				.slice(0, 40) || "Machine",
 		memMiB: clampMem(o.memMiB),
 		cpus: clampCpus(o.cpus),
-		provider: ["openrouter", "opencode-go", "local"].includes(o.provider) ? o.provider : "openrouter",
+		provider: ["openrouter", "opencode-go", "local", "free"].includes(o.provider) ? o.provider : "openrouter",
 		model: String(o.model || ""),
 		net: o.net === "custom" ? "custom" : "fetch",
 		wisp: String(o.wisp || ""),
@@ -187,7 +194,7 @@ function loadMachines() {
 	if (!list || !machines.length) {
 		// First run of the multi-machine page: adopt the single legacy machine.
 		const s = storedSettingsRaw();
-		const provider = s.provider === "local" ? "local" : s.provider === "opencode-go" && s.net === "custom" ? "opencode-go" : "openrouter";
+		const provider = s.provider === "local" || s.provider === "free" ? s.provider : s.provider === "opencode-go" && s.net === "custom" ? "opencode-go" : "openrouter";
 		machines = [
 			sanitizeMachine({
 				id: "default",
@@ -196,7 +203,7 @@ function loadMachines() {
 				cpus: 1,
 				provider,
 				model: s.model || "",
-				net: provider !== "local" && s.net === "custom" ? "custom" : "fetch",
+				net: provider !== "local" && provider !== "free" && s.net === "custom" ? "custom" : "fetch",
 				wisp: s.wisp || "",
 				createdAt: Date.now(),
 				lastUsed: Date.now(),
@@ -233,8 +240,8 @@ function effectiveMemMiB(m) {
 function effectiveCpus(m) {
 	return m.net === "custom" && m.provider !== "local" ? m.cpus : 1;
 }
-const providerLabel = (p) => (p === "local" ? "On-device" : p === "opencode-go" ? "OpenCode Go" : "OpenRouter");
-const netLabel = (m) => (m.provider === "local" ? "on-device" : m.net === "custom" ? "Custom Wisp" : "Direct");
+const providerLabel = (p) => (p === "local" ? "On-device" : p === "free" ? "Free trial" : p === "opencode-go" ? "OpenCode Go" : "OpenRouter");
+const netLabel = (m) => (m.provider === "local" ? "on-device" : m.provider === "free" ? "Direct" : m.net === "custom" ? "Custom Wisp" : "Direct");
 function clampNotes(m) {
 	if (!m) return "";
 	const notes = [];
@@ -350,12 +357,12 @@ function loadSettings() {
 	const s = storedSettingsRaw();
 	const m = activeMachine() || { provider: "openrouter", net: "fetch", wisp: "", model: "" };
 	// OpenCode Go has no CORS on its chat path, so it only exists behind a Wisp proxy.
-	const provider = m.provider === "local" ? "local" : m.provider === "opencode-go" && m.net === "custom" ? "opencode-go" : "openrouter";
+	const provider = m.provider === "local" || m.provider === "free" ? m.provider : m.provider === "opencode-go" && m.net === "custom" ? "opencode-go" : "openrouter";
 	return {
 		key: s.key || "",
 		goAuth: s.goAuth && s.goAuth.access ? s.goAuth : null, // { access, refresh, expires } from the sign-in
 		provider,
-		net: provider !== "local" && m.net === "custom" ? "custom" : "fetch",
+		net: provider !== "local" && provider !== "free" && m.net === "custom" ? "custom" : "fetch",
 		wisp: m.wisp || "",
 		model: m.model || "",
 	};
@@ -827,9 +834,10 @@ $("go-to-net").addEventListener("click", (e) => {
 function paintSource() {
 	const local = sourceOf() === "local";
 	const go = sourceOf() === "opencode-go";
-	$("key-field").classList.toggle("hidden", local || go);
+	const free = sourceOf() === "free";
+	$("key-field").classList.toggle("hidden", local || go || free);
 	$("go-field").classList.toggle("hidden", !go);
-	$("net-field").classList.toggle("hidden", local);
+	$("net-field").classList.toggle("hidden", local || free);
 	paintNetLock();
 	$("net-local-note").classList.toggle("hidden", !local);
 	$("local-field").classList.toggle("hidden", !local);
@@ -887,6 +895,10 @@ for (const id of ["wel-start", "wel-start2"]) $(id).addEventListener("click", ()
 		openSettings({ required: true });
 		showOrStatus("Could not start: " + (e.message || e), "bad");
 	});
+});
+for (const id of ["wel-try", "wel-try2"]) $(id).addEventListener("click", () => {
+	saveSettings({ provider: "free", net: "fetch", model: "" });
+	location.reload();
 });
 for (const id of ["wel-local", "wel-local2"]) $(id).addEventListener("click", () => {
 	saveSettings({ provider: "local", net: "fetch", model: "" });
@@ -981,7 +993,7 @@ $("settings-form").addEventListener("submit", (e) => {
 	e.preventDefault();
 	const provider = sourceOf();
 	const key = $("set-key").value.trim();
-	const net = provider === "local" ? "fetch" : provider === "opencode-go" ? "custom" : settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
+	const net = provider === "local" || provider === "free" ? "fetch" : provider === "opencode-go" ? "custom" : settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
 	const wisp = $("set-wisp").value.trim();
 	const problem =
 		provider === "openrouter" && !key
@@ -2402,7 +2414,7 @@ async function runTurn(text, convoId = convos.active, opts = {}) {
 		failed: false,
 		failStatus: "",
 		model: "",
-		provider: cfg.provider,
+		provider: kelirProvider(cfg.provider),
 		view: viewFor(convoId),
 		renderer: null,
 		done: null,
@@ -2434,10 +2446,10 @@ async function runTurn(text, convoId = convos.active, opts = {}) {
 					known = await sessionPin(convo.id);
 				} catch {}
 			}
-			if (known && (known.provider !== cfg.provider || (known.model && known.model !== model))) {
+			if (known && (known.provider !== kelirProvider(cfg.provider) || (known.model && known.model !== model))) {
 				convo.provider = known.provider;
 				if (known.model) convo.model = known.model;
-				const fresh = { id: newConvoId(), title: "", used: false, updated: Date.now(), provider: cfg.provider, model };
+				const fresh = { id: newConvoId(), title: "", used: false, updated: Date.now(), provider: kelirProvider(cfg.provider), model };
 				convos.list.unshift(fresh);
 				turns.delete(turn.id);
 				turn.id = fresh.id;
@@ -2463,7 +2475,7 @@ async function runTurn(text, convoId = convos.active, opts = {}) {
 			// to what the request really used.
 			const c = convoById(turn.id);
 			if (c) {
-				c.provider = cfg.provider;
+				c.provider = kelirProvider(cfg.provider);
 				c.model = model;
 				saveConvos();
 			}
@@ -2483,7 +2495,10 @@ async function runTurn(text, convoId = convos.active, opts = {}) {
 				cfg.provider === "local"
 					? // On-device: kelir talks to the in-page model through the routed host local.llm.
 						{ OPENROUTER_API_KEY: "local", HOME: EMPTY, KELIR_BASE_URL: (await loadLocalLlm()).LOCAL_BASE_URL }
-					: {
+					: cfg.provider === "free"
+						? // Free trial: the placeholder key is swapped for the server's on the way out.
+							{ OPENROUTER_API_KEY: "free-trial", HOME: EMPTY, KELIR_BASE_URL: FREE_BASE_URL }
+						: {
 							...(cfg.provider === "opencode-go" ? { KELIR_GO_API_KEY: goKey } : { OPENROUTER_API_KEY: cfg.key }),
 							HOME: EMPTY,
 							// Direct mode: plain HTTP to a routed host, replayed by the page's fetch().
@@ -2658,7 +2673,7 @@ function touchConvo(text, id = convos.active) {
 	if (!c) return;
 	if (!c.title) c.title = text.replace(/\s+/g, " ").trim().slice(0, 60);
 	if (!c.provider && cfg) {
-		c.provider = cfg.provider;
+		c.provider = kelirProvider(cfg.provider);
 		c.model = modelEl.value || cfg.defaultModel;
 	}
 	c.used = true;
@@ -2862,7 +2877,7 @@ async function replayConvo(id, view = viewFor(id)) {
 	saveConvos();
 	// The composer follows this chat's own model, so the next turn asks for it
 	// instead of the model list's default (which would look like a model change).
-	if (cfg && c.provider === cfg.provider && c.model && modelEl.value !== c.model && [...modelEl.options].some((o) => o.value === c.model)) {
+	if (cfg && c.provider === kelirProvider(cfg.provider) && c.model && modelEl.value !== c.model && [...modelEl.options].some((o) => o.value === c.model)) {
 		modelEl.value = c.model;
 		cfg.defaultModel = c.model;
 	}
@@ -3077,7 +3092,7 @@ desktopMq.addEventListener("change", () => {
 });
 
 // ---- models: OpenRouter's public list, straight from the page ------------
-async function freeModels() {
+async function freeModels({ onlyFreeIds = false } = {}) {
 	const res = await fetch("https://openrouter.ai/api/v1/models", { cache: "no-cache" });
 	if (!res.ok) throw new Error(`models: HTTP ${res.status}`);
 	const body = await res.json();
@@ -3085,6 +3100,8 @@ async function freeModels() {
 		.filter((m) => m.pricing?.prompt === "0" && m.pricing?.completion === "0")
 		.filter((m) => (m.supported_parameters || []).includes("tools"))
 		.filter((m) => !/lyria|clip|tts|whisper|audio/i.test(m.id))
+		// The trial backend refuses anything but ids ending in :free (zero-priced stealth models included).
+		.filter((m) => !onlyFreeIds || m.id.endsWith(":free") || m.id === "openrouter/free")
 		.map((m) => ({ id: m.id, name: m.name || m.id }))
 		.sort((a, b) => (a.id === DEFAULT_MODEL ? -1 : b.id === DEFAULT_MODEL ? 1 : a.id.localeCompare(b.id)));
 }
@@ -3660,7 +3677,8 @@ async function boot(settings) {
 	const local = settings.provider === "local";
 	let localMod = null;
 	const go = settings.provider === "opencode-go";
-	cfg = { ...settings, defaultModel: settings.model || (go ? GO_DEFAULT_MODEL : DEFAULT_MODEL), models: [] };	const machine = activeMachine();
+	const free = settings.provider === "free";
+	cfg = { ...settings, defaultModel: settings.model || (go ? GO_DEFAULT_MODEL : free ? FREE_DEFAULT_MODEL : DEFAULT_MODEL), models: [] };	const machine = activeMachine();
 	if (machine) {
 		if (!(await acquireMachineLock(machine.id))) {
 			showPicker(`“${machine.name}” is in use in another tab. Open another machine or create a new one.`);
@@ -3703,7 +3721,7 @@ async function boot(settings) {
 	} else {
 		bootLog("Loading the model list");
 		try {
-			cfg.models = go ? await goModels() : await freeModels();
+			cfg.models = go ? await goModels() : await freeModels({ onlyFreeIds: free });
 		} catch (e) {
 			bootLog("Model list unavailable (" + (e.message || e) + "), using the default");
 		}
@@ -3724,10 +3742,10 @@ async function boot(settings) {
 	// The model this chat last ran, when this provider still offers it: kelir keeps
 	// the log's model, so showing the list's default would restart the chat.
 	const pins = convoById(convos.active);
-	if (pins && pins.provider === settings.provider && pins.model && cfg.models.some((m) => m.id === pins.model)) cfg.defaultModel = pins.model;
+	if (pins && pins.provider === kelirProvider(settings.provider) && pins.model && cfg.models.some((m) => m.id === pins.model)) cfg.defaultModel = pins.model;
 	modelEl.value = cfg.defaultModel;
 
-	bootLog(`Starting the kernel · network: ${local ? "on-device model only" : settings.net === "fetch" ? "direct (fetch)" : wispUrl}`);
+	bootLog(`Starting the kernel · network: ${free ? "free trial (bayang relay)" : local ? "on-device model only" : settings.net === "fetch" ? "direct (fetch)" : wispUrl}`);
 	if (machine)
 		bootLog(
 			`Machine ${machine.name} · ${effectiveMemMiB(machine)} MiB RAM · ${effectiveCpus(machine)} CPU${effectiveCpus(machine) === 1 ? "" : "s"} · ${providerLabel(settings.provider)} · disk ${diskNameFor(machine)}`,

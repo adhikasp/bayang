@@ -1,0 +1,22 @@
+# /etc/systemd/system/bayang-free.service on gatotkaca. Env in /etc/bayang-free.env (0600 root): OPENROUTER_FREE_KEY=...
+[Unit]
+Description=bayang free-trial proxy
+After=network.target
+[Service]
+User=bayangfree
+EnvironmentFile=/etc/bayang-free.env
+ExecStart=/usr/bin/python3 /opt/bayang-free/free-proxy.py
+Restart=always
+MemoryMax=64M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+[Install]
+WantedBy=multi-user.target
