@@ -1,4 +1,4 @@
-// Bake the guest image: the stock unkernel Alpine + bash, git, curl, python3 and
+// Bake the guest image: the stock unkernel Alpine + bash, git, curl, python3, pip and
 // the static aarch64 kelir, plus kelir's base prompt and the guest's runtime
 // facts at ~/.config/kelir/prompt.md (image/prompt.md).
 //
@@ -19,7 +19,7 @@ const OUT = path.join(VENDOR, "image.erofs");
 const TAG =
 	process.env.UNKERNEL_TAG ||
 	JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules/unkernel/package.json"), "utf8")).version.replace(/^0\.3\.0-/, "v0.3.0-");
-const PACKAGES = process.env.IMAGE_PACKAGES || "bash git curl python3";
+const PACKAGES = process.env.IMAGE_PACKAGES || "bash git curl python3 py3-pip";
 const mb = (p) => (fs.statSync(p).size / 1e6).toFixed(1) + " MB";
 const mtime = (p) => (fs.existsSync(p) ? fs.statSync(p).mtimeMs : 0);
 
@@ -57,7 +57,7 @@ if (process.env.KELIR_BIN) {
 if (!fs.existsSync(kelir)) throw new Error("vendor/kelir is missing: set KELIR_BIN=/path/to/static-aarch64-kelir (README: Getting a kelir binary)");
 
 // ---- bake -----------------------------------------------------------------
-const inputs = [stock, kelir, path.join(ROOT, "image/Dockerfile"), path.join(ROOT, "image/bake.sh"), path.join(ROOT, "image/prompt.md")];
+const inputs = [stock, kelir, path.join(ROOT, "image/Dockerfile"), path.join(ROOT, "image/bake.sh"), path.join(ROOT, "image/prompt.md"), ...fs.readdirSync(path.join(ROOT, "image/docs")).map((n) => path.join(ROOT, "image/docs", n))];
 const stamp = path.join(VENDOR, "image.packages");
 const samePackages = fs.existsSync(stamp) && fs.readFileSync(stamp, "utf8") === PACKAGES;
 if (!process.env.FORCE && samePackages && mtime(OUT) > Math.max(...inputs.map(mtime))) {
@@ -79,6 +79,8 @@ try {
 		`${kelir}:/in/kelir:ro`,
 		"-v",
 		`${path.join(ROOT, "image/prompt.md")}:/in/prompt.md:ro`,
+		"-v",
+		`${path.join(ROOT, "image/docs")}:/in/docs:ro`,
 		"-v",
 		`${out}:/out`,
 		"bayang-bake",

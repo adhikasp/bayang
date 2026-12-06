@@ -1368,7 +1368,7 @@ body.view-settings > footer {
 	height: 18px;
 	flex: 0 0 auto;
 }
-/* Four categories do not fit a phone's width with a long name: say "Env". */
+/* Five categories do not fit a phone's width with a long name: say "Env". */
 .set-nav .t-short {
 	display: none;
 }
@@ -1912,9 +1912,7 @@ body:not(.ready) .suggest button {
 	opacity: 0.55;
 	pointer-events: none;
 }
-body.busy #send {
-	display: none;
-}
+/* while the active convo's turn runs, Send steers it and Stop sits beside it */
 body.busy .box {
 	border-color: var(--accent-line);
 }
@@ -2134,6 +2132,90 @@ body.busy .box {
 	.env-row .key-row {
 		grid-column: 1 / -1;
 		order: 3;
+	}
+}
+/* ---------- about (Settings → About) ---------- */
+.about-body p {
+	margin: 0 0 10px;
+	max-width: 62ch;
+	font-size: 13.5px;
+	line-height: 1.65;
+	color: var(--text-2);
+}
+.about-body p:last-child {
+	margin-bottom: 0;
+}
+.about-body code {
+	font-size: 0.92em;
+	color: var(--text);
+}
+.about-links {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.about-links a {
+	display: grid;
+	gap: 2px;
+	padding: 13px 14px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	color: var(--text);
+	text-decoration: none;
+	transition:
+		border-color 0.15s,
+		background 0.15s;
+}
+.about-links a:hover {
+	border-color: var(--line-strong);
+	background: var(--surface-3);
+}
+.about-links .t {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 600;
+	font-size: 14px;
+}
+.about-links .t .icon {
+	width: 13px;
+	height: 13px;
+	color: var(--dim);
+}
+.about-links a:hover .t .icon {
+	color: var(--accent);
+}
+.about-links .d {
+	font-size: 12.5px;
+	line-height: 1.5;
+	color: var(--dim);
+}
+.about-links .d code {
+	font-size: 0.92em;
+	color: var(--text-2);
+}
+.about-links .u {
+	margin-top: 4px;
+	font: 11.5px var(--mono);
+	color: var(--dim);
+	word-break: break-all;
+}
+.about-links a:hover .u {
+	color: var(--accent);
+}
+/* Five tabs with icons do not fit a phone: words alone, still tappable. */
+@media (max-width: 560px) {
+	.set-nav .icon {
+		display: none;
+	}
+	.set-nav button {
+		gap: 0;
+		padding: 0 4px;
+		font-size: 13px;
 	}
 }
 #picker {
@@ -2605,6 +2687,32 @@ body.drawer-open .drawer-scrim {
 .convo-del .icon {
 	width: 14px;
 	height: 14px;
+}
+/* a live turn in this convo (pulsing dot + "working"); attn = finished while away */
+.convo-run {
+	flex: 0 0 auto;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--accent);
+	animation: convo-pulse 1.2s ease-in-out infinite;
+}
+@keyframes convo-pulse {
+	50% {
+		opacity: 0.25;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.convo-run {
+		animation: none;
+	}
+}
+.convo.attn .convo-title {
+	font-weight: 600;
+}
+/* all conversation views live in #log; the inactive ones are hidden */
+.convo-view[hidden] {
+	display: none;
 }
 body:not(.ready) #menu-btn,
 body.view-settings #menu-btn {

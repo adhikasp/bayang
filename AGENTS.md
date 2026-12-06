@@ -1,0 +1,279 @@
+# AGENTS.md
+
+Working notes for anyone (human or agent) changing bayang. The user-facing pitch is in
+[README.md](README.md); this file holds how it is built, run and tested.
+
+bayang is a fully static web app: unkernel (Linux in wasm) plus the kelir agent harness,
+wrapped in a chat UI. There is no app server. `npm run build` writes `dist/`.
+
+## Commands
+
+```bash
+npm install
+npm run image        # bake the guest image → vendor/image.erofs (Docker, slow, rarely needed)
+npm run build        # Vite → dist/ (sub-second)
+npm run dev          # watch mode
+npm run serve        # python http.server on 127.0.0.1:8791 over dist/
+npm test             # vitest: the pure modules
+npm run typecheck && npm run lint
+npm run deploy       # rsync dist/ to the public host (run build first; --dry-run exists)
+```
+
+Details for each follow below. Add a test driver or change a setting, update the matching section here.
+
+## Network modes (Settings → Network)
+
+| Mode | What the guest can reach | How |
+|---|---|---|
+| **Direct (fetch)**, default | OpenRouter only | `src/net-fetch.mjs`: a custom unkernel `NetBackend`. The guest speaks plain HTTP to `openrouter.ai` (`KELIR_BASE_URL=http://openrouter.ai/api/v1`); the backend parses that request (POST bodies, chunked uploads), replays it with the page's `fetch()` and streams the response back (SSE works). No proxy, no third party. The kernel runs on the page's thread with an IndexedDB disk, because a worker can only build network *specs*, not objects. |
+| **Custom Wisp URL** | the whole internet | any [Wisp](https://github.com/MercuryWorkshop/wisp-protocol) server you run. |
+| **On this machine** | the whole internet | the same Wisp, run by you: `npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE` listens on `127.0.0.1:5001`. Chrome/Chromium only (Firefox and Safari block a public page from reaching loopback). |
+
+There is deliberately no preset for MercuryWorkshop's public demo Wisp server (it asks not to be used by public-facing sites). unkernel's own `wss://wisp.unkernel.dev:6680/` is origin-allowlisted (404 to anyone
+else); to use it, ask its author to allowlist your origin.
+
+## Build
+
+```bash
+npm install
+npm run image                                             # bake the guest image → vendor/image.erofs
+KELIR_BIN=/path/to/static-aarch64-kelir npm run image      # with your own kelir binary
+npm run build                                             # → dist/
+```
+
+Two steps, deliberately separate: the image is the slow, Docker-dependent one and
+changes rarely; the app build is sub-second and runs on every edit and in watch mode.
+
+`npm run image` (scripts/build-image.mjs) does:
+
+1. fetches the stock `alpine.erofs` of the matching unkernel release into `vendor/`;
+2. **bakes our own image** (`image/`): in Docker it unpacks the stock image, installs
+   `bash git curl python3 py3-pip` (aarch64) with apk, drops `kelir` into `/usr/local/bin`, and repacks
+   a zstd erofs labelled `kwroot` → `vendor/image.erofs` (~29 MB). Re-baked only when
+   an input changes; `FORCE=1` redoes it, `IMAGE_PACKAGES="bash git curl python3 py3-pip jq"` adds packages.
+
+`npm run build` (Vite, `vite.config.ts`) bundles `index.html` + `src/` into `dist/`, then
+a post-build step (scripts/vendor.mjs) copies the runtime assets the bundler must not
+touch — the unkernel SDK to `dist/vm/`, wllama to `dist/llm/`, the image to
+`dist/assets/image.erofs` — and `public/` supplies the icons, manifest and service worker.
+
+Needs Docker for the image bake (the toolbox compiles erofs-utils with zstd, which Alpine's build lacks).
+
+### Getting a kelir binary
+
+The guest is `aarch64-unknown-linux-musl`:
+
+```bash
+cargo +nightly zigbuild --release --target aarch64-unknown-linux-musl
+KELIR_BIN=target/aarch64-unknown-linux-musl/release/kelir npm run image
+```
+
+## The on-device model (no key, no network)
+
+The welcome dialog's third source, **On-device**, runs a 1.7B model inside the tab
+instead of calling OpenRouter. Nothing leaves the browser after the one-time
+download.
+
+| | |
+|---|---|
+| Weights | [LFM3-1.7B](https://huggingface.co/LiquidAI), `Q2_K` GGUF (750 MB) from mradermacher's i1 set, pinned to one commit |
+| Engine | [wllama](https://github.com/ngxson/wllama) 4 — llama.cpp compiled to wasm, with its WebGPU backend |
+| Cache | the `ModelManager` keeps the file in the browser's Cache Storage; a reload re-reads it in ~3 s with zero network requests |
+| Guest view | an OpenAI-compatible endpoint at `http://local.llm/v1`, answered by the page's `fetch()` hook (`src/local-llm.mjs`) |
+
+The kernel's custom `NetBackend` is what makes this possible: the guest speaks
+plain HTTP to a routed name, and the page decides to answer it locally rather
+than replay it over the network. The same mechanism a Wisp or a proxy would use,
+with the model at the far end.
+
+What it costs and what it is like, measured on a laptop AMD iGPU with Chrome 158
+(2026-12-05):
+
+- **~1.45 GB** of RSS for the whole browser profile (weights + guest + page).
+- **Prompt reading is the wait**: ~49 s for the agent's ~1.7k-token system prompt
+  (≈35 tok/s prefill on the GPU). Cached prefixes make every later turn ~1 s.
+- **A turn with one tool call is ~55 s**; the model answers correctly and stays
+  on task, but it is a 1.7B 2-bit model — keep to one or two steps.
+- WebGPU is used when the adapter has `shader-f16`, else the CPU path at a quarter
+  of the speed. `n_gpu_layers`, `n_batch` and flash-attention were benched too:
+  batch size and FA make no difference here, the bottleneck is shader throughput.
+
+The guest's TCP stack resets a connection whose peer goes ~31 s without sending
+(it retransmits and gives up), which is exactly what a prefill looks like. The
+engine therefore writes an SSE comment (`: keepalive`) every 5 s; the client skips
+it and the socket stays open.
+
+LFM3 thinks before it answers by default. Through a template flag
+(`chat_template_kwargs.enable_thinking = false`, set in `local-llm.mjs`) that is
+turned off: with thinking on, the model spent the entire token budget in
+`reasoning_content` and never called a tool.
+
+`npm run test:local` serves `dist/` with the COOP/COEP headers the kernel needs (8792)
+and drives the whole path — download, cache, boot, one turn, cached reload — with a
+profile of its own. The first run downloads 750 MB; pass `PROFILE=…` to reuse one.
+
+```bash
+npm run test:local          # first run downloads the 750 MB model
+PROFILE=/tmp/bayang-local npm run test:local
+```
+
+## Connecting OpenRouter
+
+The settings dialog offers **Connect OpenRouter**: a PKCE OAuth flow with no client
+secret (there is no server to keep one on) and no key to copy.
+
+1. The page generates a `code_verifier`, keeps it in `sessionStorage`, and sends
+   `base64url(SHA-256(verifier))` to `https://openrouter.ai/auth` along with a
+   callback to this page. It also prefills `key_label=bayang`, `limit=0.01` and
+   `expiration=7-days`, so the key the person gets is capped at one cent and dies
+   after a week — free models need no credit, so the cap never gets in the way.
+2. Back on `/?code=…`, the code is stripped from the URL, checked against the
+   `state` sent out, and exchanged at `POST /api/v1/auth/keys`. The key lands in
+   `bayang.settings` exactly where a pasted one does, and the dialog shows what it
+   is (`$0.01 of $0.01 left · expires 2026-12-12 · N free requests left today`)
+   from `GET /api/v1/key`.
+3. **Headless fallback:** "On a browser where the redirect cannot come back?" omits
+   `callback_url`, which makes OpenRouter show the code on screen; paste that. This
+   covers a copy served from a host that mangles the query, and `state` is not
+   returned in that mode.
+
+`limit` is `0.01` and not `0` on purpose: OpenRouter documents it as "a positive
+amount", and an invalid value silently falls back to the form's default — *no cap
+at all*.
+
+**What this does not fix:** the key is still in `localStorage`, which OpenRouter's
+docs advise against. A static page has nowhere better to put it; the gains are a
+single click, a labelled and capped key, and an expiry that a hand-pasted key
+usually lacks. Anything on the origin can read it, so do not host this page beside
+untrusted apps.
+
+## Environment variables (Settings → Environment)
+
+A machine can carry variables of its own for the agent's shell — an API token,
+`GIT_AUTHOR_NAME`, a proxy URL. They are handed to the `kelir run` spawn inside
+the guest, so the agent's own `bash` calls read them, and they apply from the
+**next message** with no restart. Each machine has its own list
+(`bayang.env.<machineId>`); a new machine starts empty and Export home does not
+carry them.
+
+Refused rather than silently ignored: a name that is not a POSIX identifier, the
+variables the page sets itself (`HOME`, `PATH`, `PWD`, `SHELL`, `TERM`, `USER`,
+`LOGNAME`, `OPENROUTER_API_KEY`), and kelir's own `KELIR_*` — those decide how
+the guest talks to the provider, so a person's copy would be overwritten anyway.
+
+They are a browser setting, not a sandbox: the value is in `localStorage` and the
+agent can `echo` it, so give the agent a token scoped to what it should do.
+
+## The guest prompt and its docs (`image/`)
+
+The agent's base prompt is `~/.config/kelir/prompt.md` in the guest: kelir's own
+`src/prompt.md` (copy it to `image/prompt.md` when kelir's changes) plus a short
+"This machine" block written by `bake.sh` — only the critical facts and a table of
+contents. Everything else lives in `image/docs/*.md`, baked to
+`/usr/share/bayang/docs/` (read-only, always current with the image) for the agent to
+read when a task needs it: machine, python, network, machines, storage, environment,
+models, source. Add a topic = add a file and a TOC line in `bake.sh`.
+
+- The block carries a marker (`bayang-prompt N`). `setupGuest` replaces a disk's prompt
+  that lacks the current N with the baked one (old file kept as `prompt.md.bak`); bump N
+  in `bake.sh` and `setupGuest` together when the block changes for already-seeded disks.
+- pip has no venv: `bake.sh` removes the PEP 668 marker and writes `/etc/pip.conf` with
+  `user = true`, so `pip install x` lands in `~/.local` (on PATH, on the data disk;
+  `/` is read-only and the agent is uid 1000).
+- `node test/probe-guest.mjs '<sh snippet>'` boots the served build and runs a snippet in a
+  fresh guest: the quick way to check what the image really contains.
+
+## About (Settings → About)
+
+A read-only tab that says what bayang is and where it came from, with links to
+this repo ([`adhikasp/bayang`](https://github.com/adhikasp/bayang)), the agent
+that runs in the guest ([`adhikasp/kelir`](https://github.com/adhikasp/kelir))
+and the post that explains the idea ([*Bayang: a discardable agent runtime in
+your browser*](https://adhikasp.id/posts/bayang-discardable-agent-runtime-in-your-browser/)).
+Nothing there is saved, so the tab hides Save & restart.
+
+## Serve
+
+```bash
+python3 -m http.server 8791 --directory dist     # or: npm run serve
+```
+
+Any static server works, with two accommodations built into the page:
+
+- **No `Range` support** (python's server): the page downloads the 29 MB image once and
+  hands the kernel a `blob:` URL. nginx/Caddy serve it lazily with Range.
+- **No COOP/COEP headers** (python, GitHub Pages): a service worker (`sw.js`) adds them and the
+  page reloads once. This needs HTTPS or `localhost`; over plain `http://<lan-ip>` the kernel runs
+  without cross-origin isolation (one CPU) and OPFS is unavailable, so use HTTPS.
+
+The worker registers on every host, because it also carries the Android share target and the
+notification click handler; where the server already sends the headers it simply passes responses
+through and no reload happens.
+
+## Tests
+
+Four layers, cheapest first. None of the offline layers needs a key or the network.
+
+```bash
+npm test                                  # vitest: the pure modules (events, markdown, convos, machines)
+npx tsc --noEmit && npm run lint          # types, then biome
+npx playwright test                       # smoke: boots with no key, renders a transcript, isolates itself
+APP_URL=http://127.0.0.1:8791/ node test/e2e.mjs   # boot + one real agent turn (needs OPENROUTER_API_KEY)
+```
+
+The `test/*.mjs` drivers (playwright-core, headless Chromium) cover the rest, and each
+opens its own topic. They need `OPENROUTER_API_KEY` (env or `.env`; copy `.env.example`)
+and spend a turn each — except the ones marked offline, which stub the guest.
+
+```bash
+APP_URL=… node test/e2e-extra.mjs      # key dialog, persistence across reload, main-thread stalls
+APP_URL=… npm run test:mobile          # 320 / 390 / 412 px, keyboard shrink
+APP_URL=… npm run test:ui              # transcript ordering, collapsed calls, markdown
+APP_URL=… npm run test:pwa             # manifest/SW/share/export/import/drops, no model turn
+APP_URL=… node test/xss.mjs            # model output cannot execute markup (fails on the old build)
+APP_URL=… node test/pin-check.mjs      # offline: which session/provider/argv a turn asks for
+APP_URL=… node test/pin-e2e.mjs        # offline: a chat pinned to another provider is not resumed
+APP_URL=… node test/pin-two.mjs        # offline: the second turn resumes the same session in place
+APP_URL=… node test/env-vars.mjs       # offline: Settings → Environment rows reach the spawn, per machine
+APP_URL=… node test/live-shots.mjs     # mid-turn and end-of-turn screenshots from a real turn
+APP_URL=… node test/shots.mjs <label>  # design review: boot, empty, chat, settings × desktop/mobile
+```
+
+`test/mock-turn.mjs` is the shared stub those offline drivers use: it replaces
+`kernel.spawn`, records the argv and env the page would hand the guest, and answers with
+a scripted `kelir run --json` stream. That is what makes a turn assertable without a key.
+
+`npm run test:local` is separate: it serves `dist/` with the COOP/COEP headers the kernel
+needs (8792) and drives the on-device model path — download, cache, boot, one turn, cached
+reload. The first run downloads 750 MB; pass `PROFILE=…` to reuse one.
+
+## Layout
+
+```
+index.html             markup: header, hero + suggestions, composer, settings dialog, SVG sprite
+src/app.mjs            the page: settings, kernel boot, wiring the modules below to the DOM
+src/chat/events.ts     kelir's NDJSON → actions (the pure reducer; a replay and a live turn share it)
+src/chat/markdown.ts   marked + DOMPurify + speed-highlight: model text → safe DOM
+src/chat/convos.ts     the chat drawer: ids, order, per-machine storage
+src/machines/model.ts  machine records and the migration from the pre-machines layout
+src/machines/env.ts    per-machine environment variables: names checked, list sanitized
+src/kernel/vm.ts       loads the unkernel SDK from dist/vm at runtime
+src/net-fetch.mjs      the fetch()-based NetBackend
+src/local-llm.mjs      wllama in the tab, served to the guest at http://local.llm/v1
+src/ui/icon.ts         the SVG sprite lookup
+src/style/style.css    the design system: tokens, dark/light, motion, components
+public/sw.js           service worker: cross-origin isolation + the share target + notifications
+public/manifest.json   installability, icons, the Android share target
+public/icons/          app icons (192/512, maskable, apple-touch)
+image/                 Dockerfile + bake.sh + prompt.md + docs/: the guest image, its prompt and reference docs
+scripts/build-image.mjs  the image bake (slow, Docker) → vendor/image.erofs
+scripts/vendor.mjs       copies the runtime assets into dist/ after a Vite build
+scripts/deploy.mjs       rsync dist/ (+ .br/.gz sidecars) to gatotkaca
+tests/smoke.spec.ts      the Playwright suite CI can run: no key, no model turn
+test/                    the by-hand drivers, and mock-turn.mjs (the offline turn stub)
+test/oauth-mock.mjs      a stand-in openrouter.ai that serves dist/ and checks PKCE for real
+```
+
+Modules under `src/` are split by the decision they make, not by the DOM they touch:
+the pure ones take plain data and return actions, so they are unit-testable in node, and
+`app.mjs` only applies the actions. `docs/architecture-plan.md` records why.
