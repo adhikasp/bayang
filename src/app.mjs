@@ -98,7 +98,8 @@ const GO_MODELS_URL = "https://opencode.ai/inference/go/v1/models"; // answers C
 const FREE_ORIGIN = globalThis.__bayangFreeOrigin || "https://bayang.adhikasp.id/free";
 const FETCH_HOSTS = { "openrouter.ai": "https://openrouter.ai", "free.bayang": FREE_ORIGIN };
 const FREE_BASE_URL = "http://free.bayang/v1";
-const FREE_DEFAULT_MODEL = "liquid/lfm-3-1.7b:free";
+const FREE_DEFAULT_MODEL = "stealth/tinsel-alpha";
+const FREE_EXTRA = ["openrouter/free", "stealth/tinsel-alpha"]; // zero-priced ids the relay also takes (no :free suffix)
 // kelir only knows its own providers: a free-trial chat is an "openrouter" session to it, with another base URL and key.
 const kelirProvider = (p) => (p === "free" ? "openrouter" : p);
 const FETCH_BASE_URL = "http://openrouter.ai/api/v1";
@@ -3101,7 +3102,7 @@ async function freeModels({ onlyFreeIds = false } = {}) {
 		.filter((m) => (m.supported_parameters || []).includes("tools"))
 		.filter((m) => !/lyria|clip|tts|whisper|audio/i.test(m.id))
 		// The trial backend refuses anything but ids ending in :free (zero-priced stealth models included).
-		.filter((m) => !onlyFreeIds || m.id.endsWith(":free") || m.id === "openrouter/free")
+		.filter((m) => !onlyFreeIds || m.id.endsWith(":free") || FREE_EXTRA.includes(m.id))
 		.map((m) => ({ id: m.id, name: m.name || m.id }))
 		.sort((a, b) => (a.id === DEFAULT_MODEL ? -1 : b.id === DEFAULT_MODEL ? 1 : a.id.localeCompare(b.id)));
 }

@@ -17,6 +17,8 @@ HOST, PORT = os.environ.get("BIND", "127.0.0.1:8792").rsplit(":", 1)
 PER_IP = int(os.environ.get("PER_IP", "100"))
 WINDOW = int(os.environ.get("WINDOW", "60"))
 DAILY_CAP = int(os.environ.get("DAILY_CAP", "1500"))
+# zero-priced models that lack the :free suffix (the $0 key is the real guard; this keeps the relay tight too)
+EXTRA = set((os.environ.get("EXTRA_MODELS") or "openrouter/free,stealth/tinsel-alpha").split(","))
 MAX_BODY = 1_000_000
 MAX_TOKENS = 4096
 PATH = "/free/v1/chat/completions"
@@ -27,7 +29,7 @@ day = {"d": time.strftime("%Y-%m-%d"), "n": 0}
 
 
 def allowed(model):
-    return isinstance(model, str) and (model.endswith(":free") or model == "openrouter/free")
+    return isinstance(model, str) and (model.endswith(":free") or model in EXTRA)
 
 
 def admit(ip):
