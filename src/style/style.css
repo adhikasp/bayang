@@ -1349,6 +1349,106 @@ textarea#prompt:disabled {
 	color: var(--err);
 }
 
+/* ---------- welcome (first open) ---------- */
+body.view-welcome .pane > main,
+body.view-welcome .pane > footer {
+	display: none;
+}
+#welcome {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: auto;
+	display: flex;
+	animation: rise 0.4s var(--ease) both;
+}
+#welcome.hidden {
+	display: none;
+}
+.wel-card {
+	margin: auto;
+	padding: 4vh 18px;
+	max-width: 520px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	gap: 0;
+}
+.wel-card .stage {
+	margin-bottom: 6px;
+}
+.wel-card .hero-mark {
+	width: 72px;
+	height: 96px;
+	display: block;
+}
+body.view-welcome #drawer,
+body.view-welcome #menu-btn,
+body.view-welcome #apps-btn {
+	display: none;
+}
+.wel-card h2 {
+	margin: 0 0 12px;
+	text-wrap: balance;
+	font-size: clamp(26px, 6vw, 36px);
+	line-height: 1.12;
+	letter-spacing: -0.025em;
+	font-weight: 700;
+}
+.wel-card h2 em {
+	font-style: normal;
+	background: linear-gradient(90deg, var(--accent), var(--accent-2));
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+}
+.wel-lead {
+	margin: 0 0 18px;
+	color: var(--dim);
+	font-size: 16px;
+	max-width: 42ch;
+	text-wrap: balance;
+}
+.wel-points {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 8px;
+	list-style: none;
+	padding: 0;
+	margin: 0 0 28px;
+}
+.wel-points li {
+	font-size: 13px;
+	color: var(--text-2);
+	padding: 4px 12px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: var(--surface);
+}
+.wel-card .btn.big {
+	height: 52px;
+	width: min(100%, 340px);
+	font-size: 16px;
+}
+.wel-note {
+	margin: 8px 0 22px;
+	font-size: 12.5px;
+	color: var(--dim);
+}
+.wel-card .btn.ghost {
+	background: transparent;
+	font-weight: 500;
+	height: auto;
+	min-height: 40px;
+	padding: 8px 16px;
+	white-space: normal;
+}
+.wel-card .linkish {
+	margin-top: 10px;
+	font-size: 13px;
+}
+
 /* ---------- settings ---------- */
 body.view-settings .pane > main,
 body.view-settings .pane > footer {

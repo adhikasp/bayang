@@ -863,6 +863,31 @@ function closeSettings() {
 	document.body.classList.remove("view-settings");
 	$("set-back").classList.add("hidden");
 }
+// First open: one decision, one big button. Everything else is behind "More options".
+function showWelcome() {
+	if (!isDesktop()) setDrawer(false);
+	$("welcome").classList.remove("hidden");
+	document.body.classList.add("view-welcome");
+}
+function hideWelcome() {
+	$("welcome").classList.add("hidden");
+	document.body.classList.remove("view-welcome");
+}
+$("wel-start").addEventListener("click", () => {
+	connectStart().catch((e) => {
+		hideWelcome();
+		openSettings({ required: true });
+		showOrStatus("Could not start: " + (e.message || e), "bad");
+	});
+});
+$("wel-local").addEventListener("click", () => {
+	saveSettings({ provider: "local", net: "fetch", model: "" });
+	location.reload();
+});
+$("wel-more").addEventListener("click", () => {
+	hideWelcome();
+	openSettings({ required: true });
+});
 function openSettings({ required = false, localNetwork = false } = {}) {
 	if (!isDesktop()) setDrawer(false); // Settings is a full page; on desktop CSS hides the sidebar there
 	const s = loadSettings();
@@ -892,7 +917,7 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	$("set-cancel").classList.toggle("hidden", required || localNetwork);
 	$("set-nav").classList.toggle("hidden", required || localNetwork);
 	showTab(localNetwork ? "network" : "model");
-	$("dlg-title").textContent = localNetwork ? "One more click" : required ? "Welcome to kelir" : "Settings";
+	$("dlg-title").textContent = localNetwork ? "One more click" : required ? "Welcome to bayang" : "Settings";
 	$("dlg-sub").textContent = localNetwork
 		? "Allow this page to reach the Wisp on your machine"
 		: required
@@ -3447,7 +3472,7 @@ async function main() {
 	if (settings.provider === "openrouter" && !settings.key) {
 		bootEl.classList.add("hidden");
 		setStatus("choose a model", "err", "setup");
-		openSettings({ required: true });
+		showWelcome();
 		return;
 	}
 	if (!bootRequested && shouldShowPicker()) {
