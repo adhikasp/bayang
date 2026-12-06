@@ -20,6 +20,7 @@ import { fetchBackend } from "./net-fetch.mjs";
 import { ENV_MAX, envKeyFor, envMap, loadEnv, nameProblem, saveEnv } from "./machines/env.ts";
 import { APPS_DIR, APP_HTML_MAX, SCAN_CMD, agoText, appDir, appManifestPath, infoFromTitle, parseScan, sanitizeManifest, sizeText, titleOf, validSlug } from "./apps/model.ts";
 import { mountApp, planApp, removeAllApps } from "./apps/loader.ts";
+import { MAX_BUFFER_DEFAULT, createBridge } from "./apps/bridge.ts";
 
 const $ = (id) => document.getElementById(id);
 const logEl = $("log");
@@ -1961,7 +1962,7 @@ async function openApp(slug) {
 	try {
 		html = await readAppFile(clean, "index.html", APP_HTML_MAX);
 	} catch (e) {
-		appRootEl.innerHTML = `<div class="app-fail"><p>Could not open <code>~ /apps/${esc(clean)}</code>.</p><p>${esc(e.message || String(e))}</p><button type="button" class="btn" data-app-back>Back to apps</button></div>`;
+		appRootEl.innerHTML = `<div class="app-fail"><p>Could not open <code>~/apps/${esc(clean)}</code>.</p><p>${esc(e.message || String(e))}</p><button type="button" class="btn" data-app-back>Back to apps</button></div>`;
 		return;
 	}
 	// window.bayang is bound to this app before any of its scripts run, and
@@ -1980,9 +1981,51 @@ async function openApp(slug) {
 	});
 }
 
-/** Replace with the real bridge in the bridge issue: the seam is the two calls. */
-function installBridge() {}
-function uninstallBridge() {}
+// window.bayang, bound to the open app before any of its scripts run. Every
+// call is one exec in the guest with HOME and nothing else in the environment
+// (a machine's Settings → Environment variables are for the agent's shell, not
+// for an app), a deadline, and a size cap; the viewer's log gets one line per
+// call so bridge use stays auditable outside the chat transcript.
+let appBridge = null;
+
+function installBridge(slug) {
+	uninstallBridge();
+	const log = $("app-log");
+	appBridge = createBridge({
+		exec: (file, args, opts) => kernel.exec(file, args, opts),
+		appDir: appDir(slug),
+		// A write is only real once the data disk is flushed: same coalesced
+		// sync a turn end uses, so an app's state survives the tab closing.
+		onWrite: () => scheduleSync(),
+		onCall: (c) => {
+			const line = document.createElement("div");
+			line.className = "app-log-line" + (c.ok ? "" : " err");
+			const cmd = document.createElement("span");
+			cmd.className = "app-log-cmd";
+			cmd.textContent = c.label;
+			line.append(cmd, `  ${c.code === null ? "error" : `exit ${c.code}`} · ${c.ms} ms`);
+			log.append(line);
+			while (log.childElementCount > 60) log.firstElementChild.remove();
+			log.scrollTop = log.scrollHeight;
+		},
+	});
+	window.bayang = appBridge;
+}
+
+function uninstallBridge() {
+	if (!appBridge) return;
+	try {
+		appBridge.dispose(); // runs the app's onCleanup callbacks, in reverse
+	} catch (e) {
+		console.warn("app cleanup failed", e);
+	}
+	appBridge = null;
+	try {
+		if (window.bayang) delete window.bayang;
+	} catch {
+		window.bayang = undefined;
+	}
+}
 
 /** Leave the viewer: tear the app down, then rescan (the list may have moved). */
 function closeApp() {

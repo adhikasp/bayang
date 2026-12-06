@@ -80,15 +80,51 @@ export function installAppsStub(files) {
 			}
 			return out.join("\n") + (out.length ? "\n" : "");
 		};
+		// One process. The four commands the Apps code runs are recognised by the
+		// BAYANG_* variable they read; a few plain shell commands (what a small app
+		// asks for offline) get a canned answer; anything else is echoed back.
+		// `signal` is honoured, so a timeout test hangs for real and then aborts
+		// the way the kernel does (ABORTED), and an over-cap request rejects with
+		// ENOBUFS — the two failure modes the bridge must translate.
 		kernel.exec = async (file, args, opts = {}) => {
 			const env = opts.env || {};
-			const cmd = args?.[1] ?? "";
-			const entry = { file, args, env, opts };
+			const cmd = String(args?.[1] ?? "");
 			const done = (stdout, exitCode = 0, stderr = "") => ({ stdout, stderr, exitCode });
-			window.__execLog.push({ ...entry, at: Date.now() });
+			const bin = (v) => new TextEncoder().encode(v);
+			window.__execLog.push({ file, args, env, opts: { ...opts, signal: undefined }, at: Date.now() });
+
+			// python3 is a real `exec()` program call, not a shell string: answer it
+			// from the script the app wrote beside itself, the way the guest would
+			// run it. Only the dogfood script's own output shape is emulated.
 			if (file === "python3") {
-				// an `exec()` caller, not the shell
-				return done(`<${args.join(" ")}>`);
+				const script = `${opts.cwd || ""}/${args[0] || ""}`;
+				const src = tree[script] || "";
+				if (!src) return done("", 2, `python3: can't open file '${args[0]}'`);
+				if (src.includes("statvfs")) {
+					const total = 31 * 1024 * 1024 * 1024;
+					const free = 19 * 1024 * 1024 * 1024;
+					return done(JSON.stringify({ used: total - free, free, path: "/home/user" }));
+				}
+				return done(`<ran ${args[0]}>`);
+			}
+
+			// A command asked to hang: resolve only if the deadline never comes.
+			if (cmd.includes("BAYANG_HANG")) {
+				await new Promise((_, reject) => {
+					const t = setTimeout(() => reject(new Error("stub: BAYANG_HANG resolved, no deadline")), 15000);
+					opts.signal?.addEventListener("abort", () => {
+						clearTimeout(t);
+						const e = new Error("aborted");
+						e.code = "ABORTED";
+						reject(e);
+					});
+				});
+			}
+			// A command that floods: the kernel rejects with ENOBUFS over maxBuffer.
+			if (cmd.includes("BAYANG_SPEW")) {
+				const e = new Error("exec: output over maxBuffer");
+				e.code = "ENOBUFS";
+				throw e;
 			}
 			if (cmd.includes("BAYANG_APPS")) {
 				if (!env.BAYANG_APPS) return done("", 1, "no BAYANG_APPS");
@@ -102,20 +138,23 @@ export function installAppsStub(files) {
 				const p = env.BAYANG_PATH;
 				if (!p) return done("", 1, "no BAYANG_PATH");
 				if (cmd.includes("cat >")) {
-					const text = new TextDecoder().decode(opts.input || new Uint8Array());
-					tree[p] = text;
-					window.__writes = [...(window.__writes || []), { path: p, text }];
-					return done(String(new TextEncoder().encode(text).length));
+					const bytes = opts.input instanceof Uint8Array ? opts.input : bin(String(opts.input ?? ""));
+					tree[p] = new TextDecoder().decode(bytes);
+					window.__writes = [...(window.__writes || []), { path: p, text: tree[p] }];
+					return done(String(bytes.length));
 				}
-				if (!(p in tree)) return done("", 3);
-				const value = tree[p];
-				const max = Number(env.BAYANG_MAX || 0);
-				const bytes = new TextEncoder().encode(value);
-				if (max && bytes.length > max) return done("", 4);
-				return done(opts.encoding === "buffer" ? bytes : value);
+				if (!(p in tree)) return done("", 3, `cat: ${p}: No such file`);
+				const bytes = bin(tree[p]);
+				if (Number(env.BAYANG_MAX || 0) && bytes.length > Number(env.BAYANG_MAX)) return done("", 4);
+				return opts.encoding === "buffer" ? done(bytes) : done(tree[p]);
 			}
-			if (cmd === "uname -m") return done("aarch64\n");
-			if (cmd.startsWith("uname")) return done("aarch64\n");
+			// Canned shell answers, for a dogfood app that reads the machine.
+			if (/^uname\b/.test(cmd)) return done("Linux bayang aarch64 GNU/Linux\n");
+			if (/^\s*df\b/.test(cmd)) return done("/dev/root 29696 11008 18688 37% /home/user\n");
+			const cat = /^cat "?([^"\s]+)"?$/.exec(cmd.trim());
+			if (cat) return cat[1] in tree ? done(tree[cat[1]]) : done("", 1, `cat: ${cat[1]}`);
+			const echo = /^echo\s+(.*)$/.exec(cmd.trim());
+			if (echo) return done(echo[1].replace(/^["']|["']$/g, "") + "\n");
 			return done(`ran: ${cmd}\n`);
 		};
 		window.__tree = tree;

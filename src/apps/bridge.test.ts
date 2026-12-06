@@ -86,7 +86,7 @@ describe("run", () => {
 	});
 	it("turns an abort into a readable timeout error", async () => {
 		const { exec } = fakeExec(() => Object.assign(new Error("kwtty: exec() was aborted; the program got SIGKILL"), { code: "ABORTED" }));
-		await expect(bridgeFor(exec).run("sleep 60", { timeout: 500 })).rejects.toThrow("run timed out after 1s (the command was killed)");
+		await expect(bridgeFor(exec).run("sleep 60", { timeout: 500 })).rejects.toThrow("run timed out after 500 ms (the command was killed)");
 	});
 	it("turns an over-cap kill into a readable error naming the cap", async () => {
 		const { exec } = fakeExec(() =>
