@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { chromium, devices } from "playwright-core";
 import { newSeededContext } from "./seed.mjs";
 import { FIXTURE_SCRIPT } from "./fixture.mjs";
+import { clickDest } from "./nav-helpers.mjs";
 const URL = process.env.APP_URL || "http://127.0.0.1:8791/";
 // window.__kelir* (the test handles) ship only when ?debug is on.
 const debugUrl = (u) => (u.includes("?") ? u + "&debug" : u + "?debug");
@@ -45,7 +46,7 @@ for (const [name, opts] of targets) {
 	});
 	await page.waitForTimeout(350);
 	await page.screenshot({ path: `${OUT}/${label}-${name}-5chat-end.png` });
-	await page.click("#settings-btn");
+	await clickDest(page, "settings-btn");
 	await page.waitForTimeout(350);
 	await page.screenshot({ path: `${OUT}/${label}-${name}-6settings.png` });
 	await ctx.close();
