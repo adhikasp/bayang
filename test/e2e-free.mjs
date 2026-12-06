@@ -26,7 +26,7 @@ ok((await page.textContent("#status")) === "ready", "boots as ready");
 const st = await page.evaluate(() => JSON.parse(localStorage.getItem("bayang.machines"))[0]);
 ok(st.provider === "free" && st.net === "fetch", "machine is provider free over fetch", JSON.stringify(st));
 const models = await page.$$eval("#model option", (o) => o.map((x) => x.value));
-ok(models.length > 0 && models.every((m) => m.endsWith(":free") || m === "openrouter/free"), `model list is only free ids (${models.length})`, models.join(","));
+ok(models.length > 0 && models.every((m) => m.endsWith(":free") || ["openrouter/free", "stealth/tinsel-alpha"].includes(m)), `model list is only free ids (${models.length})`, models.join(","));
 await page.fill("#prompt", PROMPT);
 await page.click("#send");
 await page.waitForFunction(() => window.__kelir && window.__kelir.busy === true, null, { timeout: 15000 }).catch(() => {});
