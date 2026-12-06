@@ -31,10 +31,37 @@ const modelEl = $("model");
 
 let kernel = null;
 let cfg = null; // { key, net, wisp, defaultModel, models }
-let busy = false;
-let running = null; // the live Subprocess
-let currentCallEls = new Map(); // call id -> element
 let booted = false;
+// Live kelir turns, one per conversation: convoId -> turn. A turn is one
+// `kelir run --json --name <convoId>` spawn; several can run at once in the
+// one guest kernel (each spawn is its own vsock session, and kelir locks
+// per session, not per machine). Sending to a convo whose turn is live is
+// steering (`kelir ctl <id> say`), not a second spawn. `busy` mirrors
+// turns.size > 0 for the debug/test handles; most guards now ask about the
+// specific convo (turns.has(id)) or about any turn (turns.size).
+const turns = new Map();
+const attnConvos = new Set(); // turns that finished while their convo was not on screen
+let busy = false;
+function syncBusy() {
+	busy = turns.size > 0;
+	if (busy) wakeStart();
+	else wakeStop();
+	paintComposer();
+}
+// Turn-end durability, coalesced: several turns ending together share one
+// guest sync (a sync flushes the whole data disk), and one turn ending does
+// not stall the next to come.
+let syncTimer = null;
+function scheduleSync() {
+	if (!kernel) return;
+	clearTimeout(syncTimer);
+	syncTimer = setTimeout(async () => {
+		syncTimer = null;
+		try {
+			await kernel?.sync({ timeout: 15000 });
+		} catch {}
+	}, 300);
+}
 
 const EMPTY = "/home/user";
 // One-time carry-over from the pre-rename "unkernel-kelir.*" keys.
@@ -672,20 +699,28 @@ async function writeWorkspaceConfig(orgID) {
 	if (r.code !== 0) throw new Error("could not write the workspace config: " + r.out);
 	writtenWorkspace = orgID;
 }
-/** The key for this turn; refreshes a token that is close to its end. */
+/** The key for this turn; refreshes a token that is close to its end.
+ * Single-flight: with several turns live, two refreshes at once would spend
+ * the same refresh token twice and the loser could be rotated out. */
+let goKeyFlight = null;
 async function goCurrentKey() {
 	if (!cfg.goAuth) throw new Error("Not signed in to OpenCode. Open Settings and save to sign in.");
 	if (cfg.goAuth.expires && cfg.goAuth.expires - Date.now() < 5 * 60 * 1000) {
-		const t = await goPost(GOA.token, { grant_type: "refresh_token", refresh_token: cfg.goAuth.refresh });
-		if (t.status === 200 && t.json.access_token) {
-			cfg.goAuth = await goWorkspace(goTokens(t.json, cfg.goAuth));
-			saveSettings({ goAuth: cfg.goAuth });
-		} else if (t.json.error === "invalid_grant") {
-			saveSettings({ goAuth: null });
-			throw new Error("Your OpenCode sign-in has expired. Open Settings and save to sign in again.");
-		} else {
-			throw new Error("Could not renew the OpenCode token: " + (t.json.error_description || t.json.error || `HTTP ${t.status}`));
-		}
+		goKeyFlight ||= (async () => {
+			const t = await goPost(GOA.token, { grant_type: "refresh_token", refresh_token: cfg.goAuth.refresh });
+			if (t.status === 200 && t.json.access_token) {
+				cfg.goAuth = await goWorkspace(goTokens(t.json, cfg.goAuth));
+				saveSettings({ goAuth: cfg.goAuth });
+			} else if (t.json.error === "invalid_grant") {
+				saveSettings({ goAuth: null });
+				throw new Error("Your OpenCode sign-in has expired. Open Settings and save to sign in again.");
+			} else {
+				throw new Error("Could not renew the OpenCode token: " + (t.json.error_description || t.json.error || `HTTP ${t.status}`));
+			}
+		})().finally(() => {
+			goKeyFlight = null;
+		});
+		await goKeyFlight;
 	}
 	// A credential saved before the workspace was recorded (or by a sign-in that named none).
 	if (!cfg.goAuth.orgID) {
@@ -921,6 +956,16 @@ $("settings-form").addEventListener("submit", (e) => {
 		showTab(/Wisp|ws:/.test(problem) ? "network" : "model");
 		return;
 	}
+	if (turns.size) {
+		// Save & restart reloads the page, which would kill every running turn.
+		document.querySelector("#set-form-err")?.remove();
+		const p = document.createElement("p");
+		p.className = "err";
+		p.id = "set-form-err";
+		p.textContent = "A turn is running — let it finish (or stop it) before saving; settings apply on restart.";
+		$("settings-form").querySelector(".actions").before(p);
+		return;
+	}
 	// Switching source drops the other source's saved model id.
 	const switched = provider !== loadSettings().provider;
 	saveSettings({ provider, key, goAuth: goForm.auth, net, wisp, ...(switched ? { model: "" } : {}) });
@@ -1053,8 +1098,8 @@ function shouldShowPicker() {
 async function switchMachine(id) {
 	const m = machineById(id);
 	if (!m) return;
-	if (busy) {
-		toast("Wait for the current turn to finish");
+	if (turns.size) {
+		toast("Wait for the running turns to finish");
 		return;
 	}
 	if (id === activeMachineId && booted) {
@@ -1153,6 +1198,10 @@ async function resetMachineDisk(m) {
 	}
 	// The running machine: a new disk name (default) or a forgotten disk
 	// (others) is a new disk; stop the kernel first, then reload into it.
+	if (turns.size) {
+		toast("Wait for the running turns to finish");
+		return;
+	}
 	if (m.id === "default") localStorage.setItem(GEN_KEY, String(diskGen() + 1));
 	try {
 		await kernel?.sync?.({ timeout: 15000 });
@@ -1233,15 +1282,15 @@ $("picker-close").addEventListener("click", () => {
 	paintPicker();
 });
 $("picker-new").addEventListener("click", () => {
-	if (busy) {
-		toast("Wait for the current turn to finish");
+	if (turns.size) {
+		toast("Wait for the running turns to finish");
 		return;
 	}
 	switchMachine(createMachine().id);
 });
 $("machine-new").addEventListener("click", () => {
-	if (busy) {
-		toast("Wait for the current turn to finish");
+	if (turns.size) {
+		toast("Wait for the running turns to finish");
 		return;
 	}
 	const m = createMachine({ name: $("machine-name").value, memMiB: Number($("machine-mem").value), cpus: Number($("machine-cpus").value) });
@@ -1473,29 +1522,58 @@ function scrollDown(force = false) {
 }
 
 // ---- chat rendering ------------------------------------------------------
-let turnFlow = null; // the per-turn container that keeps text and calls in order
-
+// One DOM view per conversation, all inside #log, only the active one shown.
+// A turn renders into its own convo's view whether or not it is on screen, so
+// switching chats never disturbs a running turn (and switching back needs no
+// replay-while-running dance). A finished convo's view is dropped when you
+// switch away from it — the next visit replays its events.jsonl, as before —
+// which bounds the retained DOM to the active convo plus any still running.
 const emptyNode = $("empty");
+const views = new Map(); // convoId -> {id, el, flowEl, callEls, typingEl, replayed}
+function viewFor(id) {
+	let v = views.get(id);
+	if (v) return v;
+	const el = document.createElement("div");
+	el.className = "convo-view";
+	el.hidden = id !== convos.active;
+	v = { id, el, flowEl: null, callEls: new Map(), typingEl: null, replayed: false };
+	views.set(id, v);
+	logEl.appendChild(el);
+	return v;
+}
+function activeView() {
+	return viewFor(convos.active);
+}
+function dropView(id) {
+	const v = views.get(id);
+	if (!v || turns.has(id)) return; // a running turn keeps its view, hidden or not
+	v.el.remove();
+	views.delete(id);
+}
 function clearEmpty() {
 	emptyNode.remove();
 }
-function resetLog() {
-	logEl.replaceChildren(emptyNode);
-	turnFlow = null;
-	currentCallEls = new Map();
-	syncTyping();
+function resetView(view) {
+	view.el.replaceChildren();
+	view.flowEl = null;
+	view.callEls = new Map();
+	syncTyping(view);
 }
-
-function flow() {
-	if (!turnFlow) {
-		turnFlow = document.createElement("div");
-		turnFlow.className = "flow";
-		logEl.appendChild(turnFlow);
+function flowFor(view) {
+	if (!view.flowEl) {
+		view.flowEl = document.createElement("div");
+		view.flowEl.className = "flow";
+		view.el.appendChild(view.flowEl);
 	}
-	return turnFlow;
+	return view.flowEl;
 }
+function flow() {
+	return flowFor(activeView());
+}
+const viewIsActive = (view) => view.id === convos.active;
 
 function addMessage(role, text, opts = {}) {
+	const view = opts.view || activeView();
 	clearEmpty();
 	const wrap = document.createElement("div");
 	wrap.className = `msg ${role}`;
@@ -1519,9 +1597,9 @@ function addMessage(role, text, opts = {}) {
 	}
 	wrap.appendChild(body);
 	// the user's own message sits outside the turn flow; the agent's text goes in it
-	if (role === "user") logEl.appendChild(wrap);
-	else flow().appendChild(wrap);
-	scrollDown(role === "user");
+	if (role === "user") view.el.appendChild(wrap);
+	else flowFor(view).appendChild(wrap);
+	if (viewIsActive(view)) scrollDown(role === "user");
 	return body;
 }
 
@@ -1539,7 +1617,7 @@ function callTitle(info) {
 	return name;
 }
 
-function addCall(info) {
+function addCall(info, view = activeView()) {
 	clearEmpty();
 	const el = document.createElement("div");
 	el.className = "call running";
@@ -1548,6 +1626,7 @@ function addCall(info) {
 		`<span class="title"></span><span class="state"></span>${icon("chev", "chev")}</button>` +
 		`<div class="out-wrap"><div class="out"><div class="out-in"><pre class="cmd"></pre><pre class="output"></pre></div></div></div>`;
 	const head = el.querySelector(".head");
+	el._view = view;
 	el._t0 = performance.now();
 	el._title = el.querySelector(".title");
 	el._state = el.querySelector(".state");
@@ -1560,9 +1639,9 @@ function addCall(info) {
 		el.classList.toggle("open");
 		head.setAttribute("aria-expanded", el.classList.contains("open"));
 	});
-	flow().appendChild(el);
-	syncTyping();
-	scrollDown();
+	flowFor(view).appendChild(el);
+	syncTyping(view);
+	if (viewIsActive(view)) scrollDown();
 	return el;
 }
 
@@ -1589,36 +1668,37 @@ function settleCall(el, ev) {
 	const result = String(ev.result ?? "");
 	const shown = result.length > 8000 ? result.slice(0, 8000) + "\n… (truncated)" : result;
 	el._output.textContent = shown;
-	scrollDown();
+	if (el._view && viewIsActive(el._view)) scrollDown();
+	if (el._view) syncTyping(el._view);
 }
 
-function addNote(text, cls = "") {
+function addNote(text, cls = "", view = activeView()) {
 	clearEmpty();
 	const el = document.createElement("div");
 	el.className = "turn-note " + cls;
 	el.textContent = text;
-	flow().appendChild(el);
-	scrollDown();
+	flowFor(view).appendChild(el);
+	if (viewIsActive(view)) scrollDown();
 	return el;
 }
 
 // the three dots shown while the agent is working and no call is running
-let typingEl = null;
-function syncTyping() {
-	const want = busy && !logEl.querySelector(".call.running");
+function syncTyping(view) {
+	if (!view) return;
+	const want = turns.has(view.id) && !view.el.querySelector(".call.running");
 	if (!want) {
-		typingEl?.remove();
-		typingEl = null;
+		view.typingEl?.remove();
+		view.typingEl = null;
 		return;
 	}
-	if (!typingEl) {
-		typingEl = document.createElement("div");
-		typingEl.className = "typing";
-		typingEl.setAttribute("aria-label", "thinking");
-		typingEl.innerHTML = "<i></i><i></i><i></i>";
+	if (!view.typingEl) {
+		view.typingEl = document.createElement("div");
+		view.typingEl.className = "typing";
+		view.typingEl.setAttribute("aria-label", "thinking");
+		view.typingEl.innerHTML = "<i></i><i></i><i></i>";
 	}
-	flow().appendChild(typingEl);
-	scrollDown();
+	flowFor(view).appendChild(view.typingEl);
+	if (viewIsActive(view)) scrollDown();
 }
 
 // copy buttons, one delegated listener
@@ -1695,7 +1775,8 @@ async function setupGuest() {
 // ---- event log -> chat (live turn and replay share one reducer) -----------
 // What an event *means* lives in chat/events.ts (pure, unit-tested); this only
 // writes the actions into the DOM, in order.
-function createRenderer({ live = true } = {}) {
+function createRenderer({ live = true, turn = null, view = null } = {}) {
+	const v = view || (turn ? turn.view : activeView());
 	let state = initialState();
 	const r = {
 		get failed() {
@@ -1716,17 +1797,18 @@ function createRenderer({ live = true } = {}) {
 	function applyAction(a) {
 		switch (a.kind) {
 			case "user":
-				addMessage("user", a.text);
-				turnFlow = null;
-				currentCallEls = new Map();
+				addMessage("user", a.text, { view: v });
+				v.flowEl = null;
+				v.callEls = new Map();
 				break;
 			case "status":
-				setStatus(`working · ${a.model}`, "", "working");
+				// The header status describes the convo on screen, never a background turn.
+				if (!turn || turn.id === convos.active) setStatus(`working · ${a.model}`, "", "working");
 				break;
 			case "pin": {
-				const cur = convoById(convos.active);
+				const cur = convoById(turn ? turn.id : convos.active);
 				if (!cur) break;
-				const provider = a.provider || cfg.provider;
+				const provider = a.provider || (turn ? turn.provider : cfg.provider);
 				if (cur.model !== a.model || cur.provider !== provider) {
 					cur.model = a.model;
 					cur.provider = provider;
@@ -1735,22 +1817,22 @@ function createRenderer({ live = true } = {}) {
 				break;
 			}
 			case "agent":
-				addMessage("agent", a.text, { unlabeled: a.unlabeled });
+				addMessage("agent", a.text, { unlabeled: a.unlabeled, view: v });
 				break;
 			case "call":
-				currentCallEls.set(a.id, addCall(a.info));
+				v.callEls.set(a.id, addCall(a.info, v));
 				break;
 			case "call-info": {
-				const existing = currentCallEls.get(a.id);
+				const existing = v.callEls.get(a.id);
 				if (existing) updateCall(existing, a.info);
-				else currentCallEls.set(a.id, addCall(a.info));
+				else v.callEls.set(a.id, addCall(a.info, v));
 				break;
 			}
 			case "call-settled":
-				settleCall(currentCallEls.get(a.id), { exit_code: a.exitCode, result: a.result });
+				settleCall(v.callEls.get(a.id), { exit_code: a.exitCode, result: a.result });
 				break;
 			case "note":
-				addNote(a.text, a.cls);
+				addNote(a.text, a.cls, v);
 				break;
 		}
 	}
@@ -1758,190 +1840,286 @@ function createRenderer({ live = true } = {}) {
 }
 
 // ---- one turn ------------------------------------------------------------
-async function runTurn(text) {
-	if (busy) return;
-	// Taken before the first await below (reading the chat's session log): a second
-	// tap during it must not start a second turn.
-	busy = true;
-	// A chat belongs to the provider and model its kelir session was created with:
-	// kelir takes both from the session log and ignores --provider/--model on a
-	// resume. So once the machine has moved on, this chat is continued as a new
-	// one (a new session) and the old transcript stays in the drawer. Continuing
-	// in place would keep calling the provider the session began with — with an
-	// empty key when that was OpenRouter and the page is now on OpenCode Go.
-	const model = modelEl.value || cfg.defaultModel;
-	const active = convoById(convos.active);
-	const pin = active && active.used && active.provider ? { provider: active.provider, model: active.model } : null;
-	// A chat from before the pair was recorded: its session log is the only place
-	// that says which provider it ran on. A guest that cannot answer must not stop
-	// the turn: kelir resumes the same session it would have anyway.
-	let known = pin;
-	if (!known && active && active.used) {
-		try {
-			known = await sessionPin(active.id);
-		} catch {}
+// One live kelir spawn per conversation (the `turns` map). Turns for
+// different convos run at once in the one guest kernel; sending to a convo
+// whose turn is live steers it (`kelir ctl <id> say`) instead of spawning a
+// second kelir for the same session (kelir itself refuses that: per-session
+// lock). The composer, status line and stop button all describe the ACTIVE
+// convo's turn; background turns paint into their own hidden views.
+function paintComposer() {
+	const running = turns.has(convos.active);
+	document.body.classList.toggle("busy", running);
+	stopEl.classList.toggle("hidden", !running);
+	promptEl.placeholder = running ? "Steer kelir — Enter sends to the running turn…" : "Ask kelir to do something…";
+}
+function paintStatusForActive() {
+	const turn = turns.get(convos.active);
+	if (turn) setStatus(turn.live ? `working · ${String(turn.model || "").split("/").pop() || ""}` : "thinking…", "", "working");
+	else setStatus("ready", "ok");
+}
+function finishTurn(turn) {
+	if (turns.get(turn.id) !== turn) return;
+	turns.delete(turn.id);
+	turn.failed = !!turn.renderer?.failed;
+	if (turn.queued.length) {
+		addNote(`steering message${turn.queued.length > 1 ? "s" : ""} not sent — the turn ended first`, "err", turn.view);
+		if (turn.id === convos.active && !promptEl.value.trim()) promptEl.value = turn.queued.join("\n");
+		turn.queued.length = 0;
 	}
-	if (known && (known.provider !== cfg.provider || (known.model && known.model !== model))) {
-		active.provider = known.provider;
-		if (known.model) active.model = known.model;
-		const fresh = { id: newConvoId(), title: "", used: false, updated: Date.now(), provider: cfg.provider, model };
-		convos.list.unshift(fresh);
-		convos.active = fresh.id;
-		saveConvos();
-		resetLog();
-		paintConvos();
-		toast(`New chat: this machine is on ${providerLabel(cfg.provider)} now, the old one was ${providerLabel(known.provider)}`);
-	}
+	syncBusy();
 	paintConvos();
-	sendEl.disabled = true;
-	promptEl.disabled = true;
-	stopEl.classList.remove("hidden");
-	document.body.classList.add("busy");
-	clearEmpty();
-	touchConvo(text);
-	addMessage("user", text);
-	turnFlow = null; // a fresh ordered container for this turn's agent output
-	setStatus("thinking…", "");
-	currentCallEls = new Map();
-	syncTyping();
-
-	if (cfg.provider !== "local") saveSettings({ model });
-	// Remember what this session is being written with; step_started corrects it
-	// to what the request really used.
-	const c = convoById(convos.active);
-	if (c) {
-		c.provider = cfg.provider;
-		c.model = model;
-		saveConvos();
+	syncTyping(turn.view);
+	if (turn.id === convos.active) {
+		setStatus(turn.failed ? turn.failStatus || "last turn failed" : "ready", turn.failed ? "err" : "ok");
+		if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
+	} else {
+		attnConvos.add(turn.id);
+		paintConvos();
 	}
-	const renderer = createRenderer();
-
-	let goKey = "";
-	if (cfg.provider === "opencode-go") {
-		try {
-			goKey = await goCurrentKey();
-		} catch (e) {
-			addMessage("agent", "⚠ " + (e.message || e));
-			setStatus("sign in again", "err");
-			busy = false;
-			sendEl.disabled = false;
-			promptEl.disabled = false;
-			stopEl.classList.add("hidden");
-			document.body.classList.remove("busy");
-			syncTyping();
-			return;
-		}
+	if (document.hidden) {
+		setBadge(unread + 1);
+		notifyTurn(!turn.failed, turn);
 	}
-	const env =
-		cfg.provider === "local"
-			? // On-device: kelir talks to the in-page model through the routed host local.llm.
-				{ OPENROUTER_API_KEY: "local", HOME: EMPTY, KELIR_BASE_URL: (await loadLocalLlm()).LOCAL_BASE_URL }
-			: {
-					...(cfg.provider === "opencode-go" ? { KELIR_GO_API_KEY: goKey } : { OPENROUTER_API_KEY: cfg.key }),
-					HOME: EMPTY,
-					// Direct mode: plain HTTP to a routed host, replayed by the page's fetch().
-					...(cfg.net === "fetch" ? { KELIR_BASE_URL: FETCH_BASE_URL } : {}),
-				};
-	// The person's own variables (Settings → Environment) apply to the whole
-	// process, so both the agent and the bash calls it makes read them. They go
-	// last: a reserved name is refused when it is saved, so this cannot shadow
-	// the key or KELIR_BASE_URL above.
-	Object.assign(env, activeEnv());
-
-	// The spawn is the long part (a 56 s on-device prefill is normal): hold the
-	// screen awake from here until the finally below releases it.
-	wakeStart();
+	scheduleSync();
+}
+/** Steer a live kelir: `kelir ctl <session> say <text>` lands at the next step
+ * boundary (or starts the next turn if this one just ended). The session id
+ * is resolved from the convo's name file in the same guest exec. */
+async function ctlSay(convoId, text) {
 	try {
-		const proc = await kernel.spawn(
-			"kelir",
-			[
-				"run",
-				"--json",
-				"--name",
-				convos.active,
-				"--provider",
-				cfg.provider === "opencode-go" ? "opencode-go" : "openrouter",
-				"--model",
-				model,
-				...(cfg.provider === "local" ? ["--max-steps", "12"] : []),
-				text,
-			],
-			{ pty: false, env, cwd: EMPTY, timeout: cfg.provider === "local" ? 900000 : 60000 },
-		);
-		running = proc;
+		const r = await sh(`s=$(sed -n 's/.*"session":"\\([^"]*\\)".*/\\1/p' "$HOME/.local/state/kelir/names/${convoId}"); [ -n "$s" ] && kelir ctl "$s" say "$BAYANG_STEER"`, {
+			env: { BAYANG_STEER: text },
+			timeout: 30000,
+		});
+		return r.code === 0 ? { ok: true, err: "" } : { ok: false, err: r.out.trim().split("\n").filter(Boolean).pop() || "kelir ctl failed" };
+	} catch (e) {
+		return { ok: false, err: (e && e.message) || String(e) };
+	}
+}
+function flushSteers(turn) {
+	if (!turn.queued.length) return;
+	const texts = turn.queued.splice(0);
+	(async () => {
+		for (const text of texts) {
+			const r = await ctlSay(turn.id, text);
+			if (!r.ok && turns.get(turn.id) === turn) addNote(`steer failed: ${r.err}`, "err", turn.view);
+		}
+	})();
+}
+async function steerConvo(convoId, text) {
+	const turn = turns.get(convoId);
+	if (!turn) return;
+	touchConvo(text, convoId);
+	// A fresh flow after the bubble, so the agent's next messages land below it
+	// (the current flow sits above). Running calls keep their elements/map.
+	turn.view.flowEl = null;
+	addMessage("user", text, { view: turn.view });
+	if (!turn.proc || !turn.live) {
+		turn.queued.push(text); // kelir not answering yet; flushed on its first event
+		return;
+	}
+	const r = await ctlSay(convoId, text);
+	if (r.ok) return;
+	if (turns.get(convoId) === turn) {
+		addNote(`could not steer kelir: ${r.err} — message not delivered`, "err", turn.view);
+		if (convoId === convos.active && !promptEl.value.trim()) promptEl.value = text;
+	} else {
+		// The turn ended under us (its process is gone, so ctl found no session):
+		// the text becomes a fresh turn, its bubble already drawn above.
+		await runTurn(text, convoId, { echo: false });
+	}
+}
+async function runTurn(text, convoId = convos.active, opts = {}) {
+	if (turns.has(convoId)) return steerConvo(convoId, text);
+	// Registered before the first await (reading the chat's session log): a
+	// second send to this convo during it steers, never spawns twice.
+	const turn = {
+		id: convoId,
+		proc: null,
+		live: false,
+		queued: [],
+		failed: false,
+		failStatus: "",
+		model: "",
+		provider: cfg.provider,
+		view: viewFor(convoId),
+		renderer: null,
+		done: null,
+	};
+	turn.view.replayed = true; // its content is built live from here on
+	turns.set(convoId, turn);
+	syncBusy();
+	paintConvos();
+	turn.done = (async () => {
+		const renderer = createRenderer({ turn });
+		turn.renderer = renderer;
+		try {
+			// A chat belongs to the provider and model its kelir session was created with:
+			// kelir takes both from the session log and ignores --provider/--model on a
+			// resume. So once the machine has moved on, this chat is continued as a new
+			// one (a new session) and the old transcript stays in the drawer. Continuing
+			// in place would keep calling the provider the session began with — with an
+			// empty key when that was OpenRouter and the page is now on OpenCode Go.
+			const model = convoId === convos.active ? modelEl.value || cfg.defaultModel : cfg.defaultModel;
+			turn.model = model;
+			const convo = convoById(convoId);
+			const pin = convo && convo.used && convo.provider ? { provider: convo.provider, model: convo.model } : null;
+			// A chat from before the pair was recorded: its session log is the only place
+			// that says which provider it ran on. A guest that cannot answer must not stop
+			// the turn: kelir resumes the same session it would have anyway.
+			let known = pin;
+			if (!known && convo && convo.used) {
+				try {
+					known = await sessionPin(convo.id);
+				} catch {}
+			}
+			if (known && (known.provider !== cfg.provider || (known.model && known.model !== model))) {
+				convo.provider = known.provider;
+				if (known.model) convo.model = known.model;
+				const fresh = { id: newConvoId(), title: "", used: false, updated: Date.now(), provider: cfg.provider, model };
+				convos.list.unshift(fresh);
+				turns.delete(turn.id);
+				turn.id = fresh.id;
+				turn.view = viewFor(fresh.id);
+				turn.view.replayed = true;
+				turns.set(turn.id, turn);
+				if (convoId === convos.active) convos.active = fresh.id;
+				saveConvos();
+				paintComposer();
+				toast(`New chat: this machine is on ${providerLabel(cfg.provider)} now, the old one was ${providerLabel(known.provider)}`);
+			}
+			paintConvos();
+			clearEmpty();
+			touchConvo(text, turn.id);
+			if (opts.echo !== false) addMessage("user", text, { view: turn.view });
+			turn.view.flowEl = null; // a fresh ordered container for this turn's agent output
+			turn.view.callEls = new Map();
+			if (turn.id === convos.active) setStatus("thinking…", "");
+			syncTyping(turn.view);
 
-		const decoder = new TextDecoder();
-		let buf = "";
-		const pump = async (stream) => {
-			const reader = stream.getReader();
-			for (;;) {
-				const { value, done } = await reader.read();
-				if (done) break;
-				const r = splitLines(buf, decoder.decode(value, { stream: true }));
-				buf = r.rest;
-				for (const line of r.lines) {
-					renderer.handle(line);
-					syncTyping();
+			if (cfg.provider !== "local") saveSettings({ model });
+			// Remember what this session is being written with; step_started corrects it
+			// to what the request really used.
+			const c = convoById(turn.id);
+			if (c) {
+				c.provider = cfg.provider;
+				c.model = model;
+				saveConvos();
+			}
+
+			let goKey = "";
+			if (cfg.provider === "opencode-go") {
+				try {
+					goKey = await goCurrentKey();
+				} catch (e) {
+					addMessage("agent", "⚠ " + (e.message || e), { view: turn.view });
+					renderer.failed = true;
+					turn.failStatus = "sign in again";
+					return;
 				}
 			}
-			if (buf.trim()) renderer.handle(buf);
-		};
+			const env =
+				cfg.provider === "local"
+					? // On-device: kelir talks to the in-page model through the routed host local.llm.
+						{ OPENROUTER_API_KEY: "local", HOME: EMPTY, KELIR_BASE_URL: (await loadLocalLlm()).LOCAL_BASE_URL }
+					: {
+							...(cfg.provider === "opencode-go" ? { KELIR_GO_API_KEY: goKey } : { OPENROUTER_API_KEY: cfg.key }),
+							HOME: EMPTY,
+							// Direct mode: plain HTTP to a routed host, replayed by the page's fetch().
+							...(cfg.net === "fetch" ? { KELIR_BASE_URL: FETCH_BASE_URL } : {}),
+						};
+			// The person's own variables (Settings → Environment) apply to the whole
+			// process, so both the agent and the bash calls it makes read them. They go
+			// last: a reserved name is refused when it is saved, so this cannot shadow
+			// the key or KELIR_BASE_URL above.
+			Object.assign(env, activeEnv());
 
-		proc.stderr
-			.pipeTo(
-				new WritableStream({
-					write(b) {
-						const s = decoder.decode(b, { stream: true });
-						if (s.trim()) addNote(s.trim().slice(0, 500), "err");
-					},
-				}),
-			)
-			.catch(() => {});
-		await pump(proc.stdout).catch(() => {});
-		await proc.ended.catch(() => {});
-	} catch (err) {
-		renderer.failed = true;
-		addNote("run failed: " + (err && err.message ? err.message : String(err)), "err");
-	} finally {
-		// The guest's writes are in its page cache: make the data disk durable
-		// before the next turn (or a reload) can lose them.
-		try {
-			await kernel.sync({ timeout: 15000 });
-		} catch {}
-		running = null;
-		busy = false;
-		paintConvos();
-		document.body.classList.remove("busy");
-		syncTyping();
-		sendEl.disabled = false;
-		promptEl.disabled = false;
-		stopEl.classList.add("hidden");
-		setStatus(renderer.failed ? "last turn failed" : "ready", renderer.failed ? "err" : "ok");
-		wakeStop();
-		if (document.hidden) {
-			setBadge(unread + 1);
-			notifyTurn(!renderer.failed);
+			const proc = await kernel.spawn(
+				"kelir",
+				[
+					"run",
+					"--json",
+					"--name",
+					turn.id,
+					"--provider",
+					cfg.provider === "opencode-go" ? "opencode-go" : "openrouter",
+					"--model",
+					model,
+					...(cfg.provider === "local" ? ["--max-steps", "12"] : []),
+					text,
+				],
+				{ pty: false, env, cwd: EMPTY, timeout: cfg.provider === "local" ? 900000 : 60000 },
+			);
+			turn.proc = proc;
+
+			const decoder = new TextDecoder();
+			let buf = "";
+			const reached = () => {
+				if (!turn.live) {
+					turn.live = true;
+					flushSteers(turn);
+					if (turn.id === convos.active) paintStatusForActive();
+				}
+			};
+			const pump = async (stream) => {
+				const reader = stream.getReader();
+				for (;;) {
+					const { value, done } = await reader.read();
+					if (done) break;
+					const r = splitLines(buf, decoder.decode(value, { stream: true }));
+					buf = r.rest;
+					for (const line of r.lines) {
+						reached();
+						renderer.handle(line);
+						syncTyping(turn.view);
+					}
+				}
+				if (buf.trim()) {
+					reached();
+					renderer.handle(buf);
+				}
+			};
+
+			proc.stderr
+				.pipeTo(
+					new WritableStream({
+						write(b) {
+							const s = decoder.decode(b, { stream: true });
+							if (s.trim()) addNote(s.trim().slice(0, 500), "err", turn.view);
+						},
+					}),
+				)
+				.catch(() => {});
+			await pump(proc.stdout).catch(() => {});
+			await proc.ended.catch(() => {});
+		} catch (err) {
+			renderer.failed = true;
+			addNote("run failed: " + (err && err.message ? err.message : String(err)), "err", turn.view);
+		} finally {
+			finishTurn(turn);
 		}
-		if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
-	}
+	})();
+	return turn.done;
 }
 
 // ---- send / stop ---------------------------------------------------------
 function submit() {
 	const text = promptEl.value.trim();
-	if (!text || busy || !kernel) return;
+	if (!text || !kernel) return;
 	// Both are asked from this click (the gesture browsers want), once.
 	askNotify();
 	autoPersist();
 	promptEl.value = "";
 	promptEl.style.height = "auto";
-	runTurn(text);
+	// A live turn in this convo is steered, not queued behind a fresh spawn.
+	if (turns.has(convos.active)) steerConvo(convos.active, text);
+	else runTurn(text);
 }
 
 sendEl.addEventListener("click", submit);
 $("suggest").addEventListener("click", (e) => {
 	const b = e.target.closest("button[data-prompt]");
-	if (!b || busy || !kernel) return;
+	if (!b || !kernel) return;
 	promptEl.value = b.dataset.prompt;
 	submit();
 });
@@ -1969,10 +2147,11 @@ promptEl.addEventListener("input", () => {
 // Keep the newest messages in view when the keyboard opens over a long log.
 promptEl.addEventListener("focus", () => setTimeout(() => scrollDown(true), 260));
 stopEl.addEventListener("click", () => {
-	if (running) {
-		addNote("stopping…");
+	const turn = turns.get(convos.active);
+	if (turn?.proc) {
+		addNote("stopping…", "", turn.view);
 		try {
-			running.kill("SIGINT");
+			turn.proc.kill("SIGINT");
 		} catch {}
 	}
 });
@@ -2013,8 +2192,8 @@ function newConvoId() {
 	return "c-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 }
 // Called when a message is sent: the first one names the conversation.
-function touchConvo(text) {
-	const c = convoById(convos.active);
+function touchConvo(text, id = convos.active) {
+	const c = convoById(id);
 	if (!c) return;
 	if (!c.title) c.title = text.replace(/\s+/g, " ").trim().slice(0, 60);
 	if (!c.provider && cfg) {
@@ -2032,32 +2211,38 @@ const convoListEl = $("convo-list");
 function paintConvos() {
 	convoListEl.replaceChildren();
 	for (const c of convos.list) {
+		const running = turns.has(c.id);
 		const row = document.createElement("div");
-		row.className = "convo" + (c.id === convos.active ? " active" : "");
+		row.className = "convo" + (c.id === convos.active ? " active" : "") + (running ? " running" : "") + (attnConvos.has(c.id) ? " attn" : "");
 		const pick = document.createElement("button");
 		pick.type = "button";
 		pick.className = "convo-pick";
 		pick.dataset.id = c.id;
-		pick.disabled = busy && c.id !== convos.active;
 		const t = document.createElement("span");
 		t.className = "convo-title";
 		t.textContent = convoTitle(c);
+		pick.append(t);
+		if (running) {
+			const dot = document.createElement("span");
+			dot.className = "convo-run";
+			dot.setAttribute("aria-label", "running");
+			pick.append(dot);
+		}
 		const when = document.createElement("span");
 		when.className = "convo-when";
-		when.textContent = c.used ? ago(c.updated) : "";
-		pick.append(t, when);
+		when.textContent = running ? "working" : c.used ? ago(c.updated) : "";
+		pick.append(when);
 		const del = document.createElement("button");
 		del.type = "button";
 		del.className = "icon-btn danger convo-del";
 		del.dataset.id = c.id;
-		del.title = "Delete conversation";
+		del.title = running ? "Stop its turn before deleting" : "Delete conversation";
 		del.setAttribute("aria-label", "Delete conversation");
-		del.disabled = busy;
+		del.disabled = running;
 		del.innerHTML = icon("x");
 		row.append(pick, del);
 		convoListEl.appendChild(row);
 	}
-	$("new-chat").disabled = busy;
 }
 function ago(ts) {
 	const m = Math.max(0, Math.round((Date.now() - ts) / 60000));
@@ -2094,15 +2279,15 @@ async function sessionPin(id) {
 	return pin;
 }
 
-async function replayConvo(id) {
-	resetLog();
+async function replayConvo(id, view = viewFor(id)) {
+	resetView(view);
 	const c = convoById(id);
 	if (!c || !c.used) return;
 	let r;
 	try {
 		r = await sh(`n="${STATE_DIR}/names/${id}"; [ -f "$n" ] || exit 3; s=$(${SESSION_OF} "$n"); cat "${STATE_DIR}/sessions/$s/events.jsonl" 2>/dev/null`);
 	} catch (e) {
-		addNote("could not load this conversation: " + (e.message || e), "err");
+		addNote("could not load this conversation: " + (e.message || e), "err", view);
 		return;
 	}
 	if (r.code !== 0 || !r.out) return;
@@ -2125,52 +2310,82 @@ async function replayConvo(id) {
 		modelEl.value = c.model;
 		cfg.defaultModel = c.model;
 	}
-	const renderer = createRenderer({ live: false });
+	const renderer = createRenderer({ live: false, view });
 	for (const line of r.out.split("\n")) renderer.handle(line);
-	turnFlow = null;
+	view.flowEl = null;
 	scrollDown(true);
+}
+
+/** Make one convo's view the visible one: replay it if this session has not
+ * built it yet (a running turn's view is already built and kept up to date
+ * while hidden, so switching to it is just unhiding). */
+async function showConvo(id) {
+	for (const v of views.values()) v.el.hidden = v.id !== id;
+	const view = viewFor(id);
+	view.el.hidden = false;
+	if (!view.replayed) {
+		await replayConvo(id, view);
+		view.replayed = true;
+	}
+	if (!view.el.children.length) view.el.appendChild(emptyNode);
+	if (id === convos.active) attnConvos.delete(id);
 }
 
 // A conversation nobody wrote in leaves no session behind: don't list it.
 function dropIfUnused(id) {
 	const c = convoById(id);
-	if (c && !c.used) convos.list = convos.list.filter((x) => x !== c);
+	if (c && !c.used) {
+		convos.list = convos.list.filter((x) => x !== c);
+		dropView(id);
+	}
 }
 async function switchConvo(id) {
-	if (busy || !kernel) return;
+	if (!kernel) return;
 	setDrawer(false);
 	if (id === convos.active) return;
-	dropIfUnused(convos.active);
+	const oldId = convos.active;
+	dropIfUnused(oldId);
 	convos.active = id;
 	saveConvos();
 	await transitioned(async () => {
-		await replayConvo(id);
+		await showConvo(id);
 		paintConvos();
+		paintComposer();
+		paintStatusForActive();
 	});
+	dropView(oldId); // finished views are rebuilt by replay next visit; running ones stay
 	if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
 }
 async function newConvo() {
-	if (busy || !kernel) return;
+	if (!kernel) return;
 	setDrawer(false);
 	const cur = convoById(convos.active);
 	if (cur && !cur.used) {
 		promptEl.focus();
 		return;
 	} // already on a blank one
+	const oldId = convos.active;
 	const c = { id: newConvoId(), title: "", used: false, updated: Date.now() };
 	convos.list.unshift(c);
 	convos.active = c.id;
 	saveConvos();
-	await transitioned(() => {
-		resetLog();
+	await transitioned(async () => {
+		await showConvo(c.id);
 		paintConvos();
+		paintComposer();
+		paintStatusForActive();
 	});
+	dropView(oldId);
 	if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
 }
 async function deleteConvo(id) {
-	if (busy || !kernel) return;
+	if (!kernel) return;
 	const c = convoById(id);
 	if (!c) return;
+	if (turns.has(id)) {
+		toast("That conversation is running — stop its turn first");
+		return;
+	}
 	if (c.used) {
 		try {
 			await sh(`n="${STATE_DIR}/names/${id}"; s=$(${SESSION_OF} "$n" 2>/dev/null); [ -n "$s" ] && rm -rf "${STATE_DIR}/sessions/$s"; rm -f "$n"`);
@@ -2179,9 +2394,17 @@ async function deleteConvo(id) {
 	}
 	convos.list = convos.list.filter((x) => x !== c);
 	if (!convos.list.length) convos.list.push({ id: newConvoId(), title: "", used: false, updated: Date.now() });
+	const v = views.get(id);
+	if (v) {
+		v.el.remove();
+		views.delete(id);
+	}
+	attnConvos.delete(id);
 	if (id === convos.active) {
 		convos.active = convos.list[0].id;
-		await replayConvo(convos.active);
+		await showConvo(convos.active);
+		paintComposer();
+		paintStatusForActive();
 	}
 	saveConvos();
 	paintConvos();
@@ -2434,7 +2657,7 @@ async function putGuestFile(name, bytes) {
 async function attachFiles(list) {
 	const files = Array.from(list || []).filter((f) => f && f.size);
 	if (!files.length) return;
-	if (!kernel || busy) {
+	if (!kernel) {
 		toast("Wait for the machine to be ready");
 		return;
 	}
@@ -2503,9 +2726,9 @@ async function askNotify() {
 		await Notification.requestPermission();
 	} catch {}
 }
-async function notifyTurn(ok) {
+async function notifyTurn(ok, turn = null) {
 	if (!("Notification" in window) || Notification.permission !== "granted") return;
-	const c = convoById(convos.active);
+	const c = convoById(turn ? turn.id : convos.active);
 	const body = (ok ? "Turn finished" : "Turn failed") + (c?.title ? " · " + c.title : "");
 	try {
 		const reg = await navigator.serviceWorker?.ready;
@@ -2590,8 +2813,8 @@ function downloadBlob(blob, filename) {
 	setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 async function exportHome() {
-	if (!kernel || busy) {
-		toast("Wait for the current turn to finish");
+	if (!kernel || turns.size) {
+		toast("Wait for the running turns to finish");
 		return;
 	}
 	try {
@@ -2617,8 +2840,8 @@ async function exportHome() {
 	}
 }
 async function importHome(file) {
-	if (!kernel || busy) {
-		toast("Wait for the current turn to finish");
+	if (!kernel || turns.size) {
+		toast("Wait for the running turns to finish");
 		return;
 	}
 	if (!file) return;
@@ -3027,6 +3250,8 @@ async function boot(settings) {
 		get busy() {
 			return busy;
 		},
+		turns: () => [...turns.keys()],
+		steer: steerConvo,
 		get convos() {
 			return convos;
 		},
@@ -3041,8 +3266,9 @@ async function boot(settings) {
 		resetMachineDisk,
 		machineInUse,
 	};
-	await replayConvo(convos.active);
+	await showConvo(convos.active);
 	paintConvos();
+	paintComposer();
 	await consumeShareDraft();
 	await ensureGuestNetwork(settings);
 }
@@ -3085,7 +3311,7 @@ if (DEBUG) window.__kelirUi = {
 	clearEmpty,
 	flow,
 	resetFlow: () => {
-		turnFlow = null;
+		activeView().flowEl = null;
 	},
 };
 
