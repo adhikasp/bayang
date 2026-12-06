@@ -805,6 +805,9 @@ const isSettingsOpen = () => settingsEl.hasAttribute("open");
 function showTab(name) {
 	for (const b of settingsEl.querySelectorAll("#set-nav button")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
 	for (const p of settingsEl.querySelectorAll(".set-panel")) p.classList.toggle("hidden", p.dataset.panel !== name);
+	// About changes nothing, so there is nothing to save there — and offering
+	// "Save & restart" on it would only reload the guest for nothing.
+	settingsEl.querySelector(".actions")?.classList.toggle("hidden", name === "about");
 	settingsEl.querySelector(".set-body").scrollTop = 0;
 }
 $("set-nav").addEventListener("click", (e) => {
