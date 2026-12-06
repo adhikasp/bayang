@@ -7,7 +7,7 @@
 // live in the browser (settings dialog).
 import { loadVm } from "./kernel/vm.ts";
 import { MAX_GUEST_IMAGE_BYTES, esc, renderMarkdown, upgradeCode, upgradeImages } from "./chat/markdown.ts";
-import { initialState, parseLine, reduce, splitLines } from "./chat/events.ts";
+import { initialState, isBlobRef, parseLine, reduce, splitLines } from "./chat/events.ts";
 import { icon } from "./ui/icon.ts";
 
 // The kernel SDK is loaded at runtime (dist/vm/, verbatim: see kernel/vm.ts).
@@ -1635,7 +1635,6 @@ function addCall(info, view = activeView()) {
 		`<div class="out-wrap"><div class="out"><div class="out-in"><pre class="cmd"></pre><pre class="output"></pre></div></div></div>`;
 	const head = el.querySelector(".head");
 	el._view = view;
-	el._t0 = performance.now();
 	el._title = el.querySelector(".title");
 	el._state = el.querySelector(".state");
 	el._output = el.querySelector("pre.output");
@@ -1670,9 +1669,7 @@ function settleCall(el, ev) {
 	el.classList.remove("running");
 	const failed = ev.exit_code !== undefined && ev.exit_code !== 0;
 	if (failed) el.classList.add("failed");
-	const secs = (performance.now() - (el._t0 || performance.now())) / 1000;
-	const took = secs >= 0.1 ? `${secs < 10 ? secs.toFixed(1) : Math.round(secs)}s` : "";
-	setCallState(el._state, failed ? "failed" : "ok", failed ? `exit ${ev.exit_code}` + (took ? ` · ${took}` : "") : took || "ok");
+	setCallState(el._state, failed ? "failed" : "ok", failed ? `exit ${ev.exit_code}` : "ok");
 	const result = String(ev.result ?? "");
 	const shown = result.length > 8000 ? result.slice(0, 8000) + "\n… (truncated)" : result;
 	el._output.textContent = shown;
@@ -1824,9 +1821,14 @@ function createRenderer({ live = true, turn = null, view = null } = {}) {
 		},
 		handle,
 	};
-	function handle(line) {
+	async function handle(line) {
 		const ev = parseLine(line);
 		if (!ev) return;
+		// A text field over kelir's 10 KB payload limit arrives as a blob ref,
+		// not the text: read the blob back from the guest first (in event
+		// order, so a turn_ended final_text still dedupes against the step
+		// that printed it). Inline events resolve nothing and cost no exec.
+		await resolveEventBlobs(ev, turn ? turn.id : v.id);
 		const out = reduce(state, ev, { live });
 		state = out.state;
 		for (const a of out.actions) applyAction(a);
@@ -2107,13 +2109,13 @@ async function runTurn(text, convoId = convos.active, opts = {}) {
 					buf = r.rest;
 					for (const line of r.lines) {
 						reached();
-						renderer.handle(line);
+						await renderer.handle(line);
 						syncTyping(turn.view);
 					}
 				}
 				if (buf.trim()) {
 					reached();
-					renderer.handle(buf);
+					await renderer.handle(buf);
 				}
 			};
 
@@ -2329,6 +2331,66 @@ function setDrawer(open) {
 }
 syncDrawerChrome();
 
+// Kelir spills any Payload over 10 KB to `<session>/blobs/<seq>-<field>` in
+// the guest and puts a {spilled, path, bytes, preview} ref in the event
+// instead (assistant/user text, final_text, call results, tool args). Reading
+// those back is the only way the page sees the whole text — the preview is
+// 1 KB. Resolution is best-effort: a blob that cannot be read leaves the ref
+// in place and the reducer shows its preview rather than "[object Object]".
+const BLOB_PATH_RE = /^blobs\/[A-Za-z0-9._-]+$/;
+async function readGuestBlob(convoId, refPath) {
+	if (!kernel || !convoId || !BLOB_PATH_RE.test(refPath) || refPath.includes("..")) return null;
+	for (let attempt = 0; attempt < 2; attempt++) {
+		try {
+			const res = await kernel.exec(
+				"sh",
+				[
+					"-lc",
+					`n="${STATE_DIR}/names/$BAYANG_CONVO"; s=$(${SESSION_OF} "$n" 2>/dev/null); [ -n "$s" ] || exit 3; f="${STATE_DIR}/sessions/$s/$BAYANG_BLOB"; [ -f "$f" ] || exit 4; cat "$f"`,
+				],
+				{ env: { BAYANG_CONVO: String(convoId), BAYANG_BLOB: refPath }, timeout: 60000, maxBuffer: 64 * 1024 * 1024 },
+			);
+			if (res.exitCode === 0) {
+				const out = res.stdout;
+				if (typeof out === "string") return out;
+				if (out instanceof Uint8Array) return new TextDecoder().decode(out);
+				return out == null ? null : String(out);
+			}
+		} catch {}
+		if (attempt === 0) await new Promise((r) => setTimeout(r, 150)); // the writer may not have flushed yet
+	}
+	return null;
+}
+async function resolveEventBlobs(ev, convoId) {
+	if (!ev || typeof ev !== "object" || !kernel || !convoId) return;
+	const targets = [];
+	const add = (obj, key, parseJson = false) => {
+		if (obj && isBlobRef(obj[key])) targets.push({ obj, key, ref: obj[key], parseJson });
+	};
+	if (ev.type === "user" || ev.type === "assistant") add(ev, "text");
+	if (ev.type === "assistant" && Array.isArray(ev.tool_calls)) for (const tc of ev.tool_calls) add(tc, "args", true);
+	if (ev.type === "call_started") {
+		add(ev.info, "input", true);
+		add(ev.info, "cmd");
+	}
+	if (ev.type === "call_settled") add(ev, "result");
+	if (ev.type === "turn_ended") add(ev, "final_text");
+	if (!targets.length) return;
+	await Promise.all(
+		targets.map(async (t) => {
+			const raw = await readGuestBlob(convoId, t.ref.path);
+			if (raw === null) return;
+			if (t.parseJson) {
+				try {
+					t.obj[t.key] = JSON.parse(raw);
+					return;
+				} catch {}
+			}
+			t.obj[t.key] = raw;
+		}),
+	);
+}
+
 // Read a conversation's log back out of the guest and draw it.
 /** The provider and model a chat's kelir session really used, from its event log
  * (the last request the log recorded: a model verb can swap both mid-session).
@@ -2382,7 +2444,7 @@ async function replayConvo(id, view = viewFor(id)) {
 		cfg.defaultModel = c.model;
 	}
 	const renderer = createRenderer({ live: false, view });
-	for (const line of r.out.split("\n")) renderer.handle(line);
+	for (const line of r.out.split("\n")) await renderer.handle(line);
 	view.flowEl = null;
 	scrollDown(true);
 }

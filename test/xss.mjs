@@ -58,6 +58,11 @@ const result = await page.evaluate(() => {
 	const log = document.querySelector("#log");
 	return {
 		imgs: log.querySelectorAll("img").length,
+		// The one legitimate hotlinked markdown image renders inside a
+		// renderer-made figure; every other <img> (raw HTML payloads above)
+		// must stay stripped to alt text.
+		imgsInFigures: [...log.querySelectorAll("img")].filter((i) => i.closest("figure.md-img")).length,
+		imgsOutsideFigures: [...log.querySelectorAll("img")].filter((i) => !i.closest("figure.md-img")).length,
 		scripts: log.querySelectorAll("script").length,
 		svgs: log.querySelectorAll("svg:not([aria-hidden])").length,
 		iframes: log.querySelectorAll("iframe").length,
@@ -74,7 +79,8 @@ if (pwned) console.log("FAIL: an event handler executed");
 if (errs.length) console.log("ERRORS\n" + errs.slice(0, 6).join("\n"));
 const ok =
 	!("imgs" in result) === false &&
-	result.imgs === 0 &&
+	result.imgsOutsideFigures === 0 &&
+	result.imgsInFigures === 1 &&
 	result.scripts === 0 &&
 	result.iframes === 0 &&
 	result.badHrefs === 0 &&

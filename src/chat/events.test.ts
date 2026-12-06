@@ -105,6 +105,60 @@ describe("live turn", () => {
 	});
 });
 
+describe("spilled (blob) payloads", () => {
+	// Kelir spills a Payload over 10 KB to a guest blob file; the event then
+	// carries this ref instead of the text. app.mjs resolves the full text
+	// before reduce(); unresolved, the reducer must show the preview, never
+	// "[object Object]".
+	const blob = (preview: string, path = "blobs/9-text") => ({ spilled: true, path, bytes: 50_000, preview });
+
+	it("shows the preview for a spilled assistant text", () => {
+		const { actions } = run([{ type: "assistant", text: blob("the long answer starts…") }]);
+		const agents = actions.filter((a) => a.kind === "agent") as Extract<Action, { kind: "agent" }>[];
+		expect(agents.map((a) => a.text)).toEqual(["the long answer starts…"]);
+	});
+
+	it("dedupes a spilled final_text against the spilled step that printed it", () => {
+		const { actions } = run([
+			{ type: "assistant", text: blob("same long answer") },
+			{ type: "turn_ended", outcome: "done", final_text: blob("same long answer", "blobs/10-final_text") },
+		]);
+		expect(actions.filter((a) => a.kind === "agent")).toHaveLength(1);
+	});
+
+	it("settles a call from a spilled result preview", () => {
+		const { actions } = run([{ type: "call_settled", kind: "tool", id: "a", exit_code: 0, result: blob("tool output…", "blobs/3-result") }]);
+		expect(actions).toEqual([{ kind: "call-settled", id: "a", exitCode: 0, result: "tool output…" }]);
+	});
+
+	it("replays a spilled user text from its preview", () => {
+		const { actions } = run([{ type: "user", text: blob("a very long prompt…", "blobs/1-user.text") }], { live: false });
+		expect(actions).toEqual([{ kind: "user", text: "a very long prompt…" }]);
+	});
+
+	it("joins structured content parts and JSON-encodes other objects", () => {
+		const { actions } = run([
+			{
+				type: "assistant",
+				text: [
+					{ type: "text", text: "hel" },
+					{ type: "text", text: "lo" },
+				],
+			},
+			{ type: "call_settled", kind: "tool", id: "a", exit_code: 0, result: { stdout: "aarch64" } },
+		]);
+		const agents = actions.filter((a) => a.kind === "agent") as Extract<Action, { kind: "agent" }>[];
+		expect(agents.map((a) => a.text)).toEqual(["hello"]);
+		const settled = actions.filter((a) => a.kind === "call-settled") as Extract<Action, { kind: "call-settled" }>[];
+		expect(settled[0].result).toBe('{"stdout":"aarch64"}');
+	});
+
+	it("accepts tool args already resolved to an object", () => {
+		const { actions } = run([{ type: "assistant", tool_calls: [{ id: "a", name: "bash", args: { command: "uname -m" } }] }]);
+		expect(actions.filter((a) => a.kind === "call")).toEqual([{ kind: "call", id: "a", info: { name: "bash", input: { command: "uname -m" } } }]);
+	});
+});
+
 describe("replay", () => {
 	it("renders the user message and resets the turn", () => {
 		const { state, actions } = run([{ type: "user", text: "what machine is this" }], { live: false });
