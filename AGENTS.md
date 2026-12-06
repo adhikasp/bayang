@@ -48,9 +48,9 @@ changes rarely; the app build is sub-second and runs on every edit and in watch 
 
 1. fetches the stock `alpine.erofs` of the matching unkernel release into `vendor/`;
 2. **bakes our own image** (`image/`): in Docker it unpacks the stock image, installs
-   `bash git curl python3` (aarch64) with apk, drops `kelir` into `/usr/local/bin`, and repacks
+   `bash git curl python3 py3-pip` (aarch64) with apk, drops `kelir` into `/usr/local/bin`, and repacks
    a zstd erofs labelled `kwroot` → `vendor/image.erofs` (~29 MB). Re-baked only when
-   an input changes; `FORCE=1` redoes it, `IMAGE_PACKAGES="bash git curl python3 jq"` adds packages.
+   an input changes; `FORCE=1` redoes it, `IMAGE_PACKAGES="bash git curl python3 py3-pip jq"` adds packages.
 
 `npm run build` (Vite, `vite.config.ts`) bundles `index.html` + `src/` into `dist/`, then
 a post-build step (scripts/vendor.mjs) copies the runtime assets the bundler must not
@@ -164,6 +164,25 @@ the guest talks to the provider, so a person's copy would be overwritten anyway.
 They are a browser setting, not a sandbox: the value is in `localStorage` and the
 agent can `echo` it, so give the agent a token scoped to what it should do.
 
+## The guest prompt and its docs (`image/`)
+
+The agent's base prompt is `~/.config/kelir/prompt.md` in the guest: kelir's own
+`src/prompt.md` (copy it to `image/prompt.md` when kelir's changes) plus a short
+"This machine" block written by `bake.sh` — only the critical facts and a table of
+contents. Everything else lives in `image/docs/*.md`, baked to
+`/usr/share/bayang/docs/` (read-only, always current with the image) for the agent to
+read when a task needs it: machine, python, network, machines, storage, environment,
+models, source. Add a topic = add a file and a TOC line in `bake.sh`.
+
+- The block carries a marker (`bayang-prompt N`). `setupGuest` replaces a disk's prompt
+  that lacks the current N with the baked one (old file kept as `prompt.md.bak`); bump N
+  in `bake.sh` and `setupGuest` together when the block changes for already-seeded disks.
+- pip has no venv: `bake.sh` removes the PEP 668 marker and writes `/etc/pip.conf` with
+  `user = true`, so `pip install x` lands in `~/.local` (on PATH, on the data disk;
+  `/` is read-only and the agent is uid 1000).
+- `node test/probe-guest.mjs '<sh snippet>'` boots the served build and runs a snippet in a
+  fresh guest: the quick way to check what the image really contains.
+
 ## About (Settings → About)
 
 A read-only tab that says what bayang is and where it came from, with links to
@@ -246,7 +265,7 @@ src/style/style.css    the design system: tokens, dark/light, motion, components
 public/sw.js           service worker: cross-origin isolation + the share target + notifications
 public/manifest.json   installability, icons, the Android share target
 public/icons/          app icons (192/512, maskable, apple-touch)
-image/                 Dockerfile + bake.sh: the guest image
+image/                 Dockerfile + bake.sh + prompt.md + docs/: the guest image, its prompt and reference docs
 scripts/build-image.mjs  the image bake (slow, Docker) → vendor/image.erofs
 scripts/vendor.mjs       copies the runtime assets into dist/ after a Vite build
 scripts/deploy.mjs       rsync dist/ (+ .br/.gz sidecars) to gatotkaca
