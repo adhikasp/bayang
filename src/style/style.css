@@ -1871,9 +1871,7 @@ body:not(.ready) .suggest button {
 	opacity: 0.55;
 	pointer-events: none;
 }
-body.busy #send {
-	display: none;
-}
+/* while the active convo's turn runs, Send steers it and Stop sits beside it */
 body.busy .box {
 	border-color: var(--accent-line);
 }
@@ -2648,6 +2646,32 @@ body.drawer-open .drawer-scrim {
 .convo-del .icon {
 	width: 14px;
 	height: 14px;
+}
+/* a live turn in this convo (pulsing dot + "working"); attn = finished while away */
+.convo-run {
+	flex: 0 0 auto;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--accent);
+	animation: convo-pulse 1.2s ease-in-out infinite;
+}
+@keyframes convo-pulse {
+	50% {
+		opacity: 0.25;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.convo-run {
+		animation: none;
+	}
+}
+.convo.attn .convo-title {
+	font-weight: 600;
+}
+/* all conversation views live in #log; the inactive ones are hidden */
+.convo-view[hidden] {
+	display: none;
 }
 body:not(.ready) #menu-btn,
 body.view-settings #menu-btn {
