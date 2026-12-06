@@ -13,7 +13,11 @@
 // fast path in the wasm build, and Q2_K prefill/decode ran about 1.5x faster in
 // the bench (38/15 tok/s vs 33/10 on an AMD iGPU). The URL is pinned to a commit,
 // and a download whose byte size differs from the pinned file is discarded.
-import { Wllama, ModelManager, ModelValidationStatus } from "./llm/index.js";
+// wllama stays a verbatim directory next to the page (dist/llm/, copied by
+// scripts/vendor.mjs): it resolves its own .wasm through import.meta.url, so it
+// is loaded at runtime instead of bundled. Everything else here is page code.
+const wllamaMod = await import(/* @vite-ignore */ new URL("llm/index.js", document.baseURI).href);
+const { Wllama, ModelManager, ModelValidationStatus } = wllamaMod;
 
 export const LOCAL_HOST = "local.llm";
 export const LOCAL_BASE_URL = `http://${LOCAL_HOST}/v1`;
@@ -29,7 +33,7 @@ export const LOCAL_MODEL = {
 	maxTokens: 1024,
 };
 
-const WASM = new URL("./llm/wasm/wllama.wasm", import.meta.url).href;
+const WASM = new URL("llm/wasm/wllama.wasm", document.baseURI).href;
 let manager = null;
 let wllama = null;
 let loading = null;

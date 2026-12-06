@@ -5,7 +5,7 @@ node_modules/
 .DS_Store
 *.log
 
-# Build output and its cached inputs (rebuildable: `npm run build`).
+# Build output and its cached inputs (rebuildable: `npm run build`, `npm run image`).
 dist/
 vendor/
 
@@ -14,3 +14,8 @@ test/shots/
 
 # Throwaway benching harnesses (scratch-bench/): not part of the app.
 scratch-bench/
+
+# Vite/vitest/ts caches
+.vite/
+coverage/
+*.tsbuildinfo
