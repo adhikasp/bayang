@@ -28,6 +28,11 @@ const promptEl = $("prompt");
 const sendEl = $("send");
 const stopEl = $("stop");
 const modelEl = $("model");
+// >= 761px (the settings breakpoint) the conversation list is a persistent
+// sidebar; below it, a slide-over drawer. See setDrawer near paintConvos.
+const desktopMq = window.matchMedia("(min-width: 761px)");
+const isDesktop = () => desktopMq.matches;
+const SIDEBAR_KEY = "bayang.sidebar";
 
 let kernel = null;
 let cfg = null; // { key, net, wisp, defaultModel, models }
@@ -40,7 +45,7 @@ let booted = false;
 // turns.size > 0 for the debug/test handles; most guards now ask about the
 // specific convo (turns.has(id)) or about any turn (turns.size).
 const turns = new Map();
-const attnConvos = new Set(); // turns that finished while their convo was not on screen
+const attnConvos = new Map(); // convoId -> its turn failed, for turns that finished while away (done-unread)
 let busy = false;
 function syncBusy() {
 	busy = turns.size > 0;
@@ -856,6 +861,7 @@ function closeSettings() {
 	$("set-back").classList.add("hidden");
 }
 function openSettings({ required = false, localNetwork = false } = {}) {
+	if (!isDesktop()) setDrawer(false); // Settings is a full page; on desktop CSS hides the sidebar there
 	const s = loadSettings();
 	for (const r of settingsEl.querySelectorAll('input[name="src"]')) r.checked = r.value === s.provider;
 	paintSource();
@@ -1873,7 +1879,7 @@ function finishTurn(turn) {
 		setStatus(turn.failed ? turn.failStatus || "last turn failed" : "ready", turn.failed ? "err" : "ok");
 		if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
 	} else {
-		attnConvos.add(turn.id);
+		attnConvos.set(turn.id, turn.failed);
 		paintConvos();
 	}
 	if (document.hidden) {
@@ -2212,8 +2218,10 @@ function paintConvos() {
 	convoListEl.replaceChildren();
 	for (const c of convos.list) {
 		const running = turns.has(c.id);
+		const attn = attnConvos.has(c.id);
+		const failed = attnConvos.get(c.id) === true;
 		const row = document.createElement("div");
-		row.className = "convo" + (c.id === convos.active ? " active" : "") + (running ? " running" : "") + (attnConvos.has(c.id) ? " attn" : "");
+		row.className = "convo" + (c.id === convos.active ? " active" : "") + (running ? " running" : "") + (attn ? " attn" : "");
 		const pick = document.createElement("button");
 		pick.type = "button";
 		pick.className = "convo-pick";
@@ -2222,15 +2230,15 @@ function paintConvos() {
 		t.className = "convo-title";
 		t.textContent = convoTitle(c);
 		pick.append(t);
-		if (running) {
+		if (running || attn) {
 			const dot = document.createElement("span");
-			dot.className = "convo-run";
-			dot.setAttribute("aria-label", "running");
+			dot.className = running ? "convo-run" : "convo-run convo-attn" + (failed ? " failed" : "");
+			dot.setAttribute("aria-label", running ? "running" : failed ? "finished unread, failed" : "finished unread");
 			pick.append(dot);
 		}
 		const when = document.createElement("span");
 		when.className = "convo-when";
-		when.textContent = running ? "working" : c.used ? ago(c.updated) : "";
+		when.textContent = running ? "working" : attn ? (failed ? "failed" : "done") : c.used ? ago(c.updated) : "";
 		pick.append(when);
 		const del = document.createElement("button");
 		del.type = "button";
@@ -2243,6 +2251,7 @@ function paintConvos() {
 		row.append(pick, del);
 		convoListEl.appendChild(row);
 	}
+	paintMenuBadge();
 }
 function ago(ts) {
 	const m = Math.max(0, Math.round((Date.now() - ts) / 60000));
@@ -2251,12 +2260,43 @@ function ago(ts) {
 	if (m < 1440) return Math.round(m / 60) + "h";
 	return Math.round(m / 1440) + "d";
 }
-const isDrawerOpen = () => document.body.classList.contains("drawer-open");
+// The conversation list has two lives. On desktop (>= 761px, the settings
+// breakpoint) it is a sidebar in the layout shell: open by default, and ☰
+// collapses it to 0px (body.side-closed, persisted in bayang.sidebar — the
+// inline script in index.html applies it before first paint). On a phone it
+// is the slide-over drawer it always was: body.drawer-open, scrim, swipe.
+// setDrawer/isDrawerOpen speak both, so callers only branch where the
+// behaviour really differs (switching chats, Escape, swipe).
+function paintMenuBadge() {
+	const badge = $("menu-badge");
+	if (!badge) return;
+	const n = attnConvos.size + [...turns.keys()].filter((id) => id !== convos.active).length;
+	const show = isDesktop() && document.body.classList.contains("side-closed") && n > 0;
+	badge.textContent = n > 9 ? "9+" : String(n);
+	badge.classList.toggle("hidden", !show);
+	$("menu-btn").title = n > 0 ? `Conversations (${n} running or unread)` : "Conversations";
+}
+const isDrawerOpen = () => (isDesktop() ? !document.body.classList.contains("side-closed") : document.body.classList.contains("drawer-open"));
+function syncDrawerChrome() {
+	$("menu-btn").setAttribute("aria-expanded", String(isDrawerOpen()));
+	const drawer = $("drawer");
+	if (drawer) drawer.inert = isDesktop() && document.body.classList.contains("side-closed");
+	paintMenuBadge();
+}
 function setDrawer(open) {
-	document.body.classList.toggle("drawer-open", open);
-	$("menu-btn").setAttribute("aria-expanded", String(open));
+	if (isDesktop()) {
+		document.body.classList.toggle("side-closed", !open);
+		document.body.classList.remove("drawer-open");
+		try {
+			localStorage.setItem(SIDEBAR_KEY, open ? "open" : "closed");
+		} catch {}
+	} else {
+		document.body.classList.toggle("drawer-open", open);
+	}
+	syncDrawerChrome();
 	if (open) paintConvos();
 }
+syncDrawerChrome();
 
 // Read a conversation's log back out of the guest and draw it.
 /** The provider and model a chat's kelir session really used, from its event log
@@ -2341,7 +2381,7 @@ function dropIfUnused(id) {
 }
 async function switchConvo(id) {
 	if (!kernel) return;
-	setDrawer(false);
+	if (!isDesktop()) setDrawer(false); // on desktop the sidebar stays put
 	if (id === convos.active) return;
 	const oldId = convos.active;
 	dropIfUnused(oldId);
@@ -2358,7 +2398,7 @@ async function switchConvo(id) {
 }
 async function newConvo() {
 	if (!kernel) return;
-	setDrawer(false);
+	if (!isDesktop()) setDrawer(false); // on desktop the sidebar stays put
 	const cur = convoById(convos.active);
 	if (cur && !cur.used) {
 		promptEl.focus();
@@ -2423,7 +2463,7 @@ convoListEl.addEventListener("click", (e) => {
 	if (pick) switchConvo(pick.dataset.id);
 });
 document.addEventListener("keydown", (e) => {
-	if (e.key === "Escape" && isDrawerOpen()) setDrawer(false);
+	if (e.key === "Escape" && !isDesktop() && isDrawerOpen()) setDrawer(false);
 });
 
 // Swipe: right on the chat opens the drawer, left on the drawer closes it. Plain
@@ -2435,6 +2475,7 @@ const noSwipe = ".code, .tbl, .call .out, textarea, input, select";
 const drawerW = () => drawerEl.getBoundingClientRect().width || Math.min(300, innerWidth * 0.86);
 let drag = null; // { id, x0, y0, dx, mode, wasOpen }
 function swipeStart(e) {
+	if (isDesktop()) return; // the sidebar is layout there, not a drawer to swipe
 	if (e.touches.length !== 1) {
 		drag = null;
 		return;
@@ -2500,6 +2541,18 @@ document.addEventListener("touchstart", swipeStart, { passive: true });
 document.addEventListener("touchmove", swipeMove, { passive: false });
 document.addEventListener("touchend", swipeEnd);
 document.addEventListener("touchcancel", swipeEnd);
+
+// Crossing the breakpoint mid-session (window resized, tablet rotated): drop
+// any swipe inline styles and the phone-only open state, then let the CSS
+// media query and the persisted side-closed class settle each form.
+desktopMq.addEventListener("change", () => {
+	drag = null;
+	drawerEl.style.transition = drawerEl.style.transform = drawerEl.style.visibility = "";
+	scrimEl.style.transition = scrimEl.style.opacity = scrimEl.style.pointerEvents = "";
+	if (isDesktop()) document.body.classList.remove("drawer-open");
+	syncDrawerChrome();
+	if (isDrawerOpen()) paintConvos();
+});
 
 // ---- models: OpenRouter's public list, straight from the page ------------
 async function freeModels() {

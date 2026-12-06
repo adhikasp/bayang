@@ -38,6 +38,14 @@
 <link rel="stylesheet" href="./src/style/style.css" />
 </head>
 <body>
+<script>
+	// Desktop sidebar collapsed preference, applied before first paint so the
+	// layout does not jump when the app module loads. Ignored below 761px,
+	// where the conversation list is a slide-over drawer (see style.css).
+	try {
+		if (localStorage.getItem("bayang.sidebar") === "closed") document.body.classList.add("side-closed");
+	} catch (e) {}
+</script>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
 <defs>
 <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6cc72"/><stop offset="1" stop-color="#ea8a38"/></linearGradient>
@@ -73,7 +81,7 @@
 <symbol id="i-ext" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M9 7h8v8"/></symbol>
 </svg>
 <header>
-	<button id="menu-btn" class="icon-btn" type="button" title="Conversations" aria-label="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
+	<button id="menu-btn" class="icon-btn" type="button" title="Conversations" aria-label="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg><span id="menu-badge" class="menu-badge hidden" aria-hidden="true"></span></button>
 	<button id="set-back" class="icon-btn hidden" type="button" title="Back to chat" aria-label="Back to chat"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button>
 	<div class="brand">
 		<svg class="mark" aria-hidden="true"><use href="#logo"/></svg>
@@ -86,6 +94,7 @@
 </header>
 
 <div id="drawer-scrim" class="drawer-scrim"></div>
+<div class="shell">
 <aside id="drawer" class="drawer" aria-label="Conversations">
 	<div class="drawer-head">
 		<button id="new-chat" class="btn primary full" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> New chat</button>
@@ -93,6 +102,7 @@
 	<nav id="convo-list" class="convo-list" aria-label="Conversations"></nav>
 </aside>
 
+<div class="pane">
 <main id="main">
 	<div class="wrap" id="log">
 		<section id="empty">
@@ -332,6 +342,8 @@
 		</div>
 	</form>
 </section>
+</div>
+</div>
 
 <div id="toast" role="status" aria-live="polite"></div>
 
