@@ -1861,20 +1861,6 @@ async function setupGuest() {
 	if (ver.code !== 0) throw new Error("kelir is not in the image: " + ver.out);
 	const kelirVer = ver.out.split("\n").pop().trim();
 	bootLog("Agent ready · " + kelirVer);
-	try {
-		const info = await sh("uname -sr; uname -m; awk '/MemTotal/{printf \"%.0f\", $2/1024}' /proc/meminfo; echo; nproc");
-		const [kern, arch, mem, cpus] = info.out.split("\n");
-		const chip = (b, t) => `<span><b>${esc(b)}</b> ${esc(t)}</span>`;
-		const gb = Number(mem) >= 1000 ? `${(Number(mem) / 1024).toFixed(1).replace(/\.0$/, "")} GB` : `${mem} MB`;
-		$("specs").innerHTML = [
-			chip(activeMachine()?.name || "", "machine"),
-			chip("kelir", kelirVer.replace(/^kelir\s*/, "")),
-			chip(kern.split(" ")[0], kern.split(" ")[1] || ""),
-			chip(arch, "wasm"),
-			chip(gb, "RAM"),
-			chip(cpus, Number(cpus) === 1 ? "CPU" : "CPUs"),
-		].join("");
-	} catch {}
 }
 
 // ---- apps: pages kelir wrote, loaded into this page ---------------------
@@ -2565,7 +2551,7 @@ function paintComposer() {
 	const running = turns.has(convos.active);
 	document.body.classList.toggle("busy", running);
 	stopEl.classList.toggle("hidden", !running);
-	promptEl.placeholder = running ? "Steer kelir — Enter sends to the running turn…" : "Ask kelir to do something…";
+	promptEl.placeholder = running ? "Steer the agent. Enter sends to the running turn…" : "Ask bayang to do something…";
 }
 function paintStatusForActive() {
 	const turn = turns.get(convos.active);
