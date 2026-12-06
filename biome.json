@@ -11,6 +11,7 @@
 			"scripts/**",
 			"tests/**",
 			"test/apps-*.mjs",
+			"test/apps.mjs",
 			"test/mock-turn.mjs",
 			"test/*.test.mjs",
 			"*.ts",

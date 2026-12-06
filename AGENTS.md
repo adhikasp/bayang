@@ -260,6 +260,7 @@ APP_URL=… node test/env-vars.mjs       # offline: Settings → Environment row
 APP_URL=… node test/live-shots.mjs     # mid-turn and end-of-turn screenshots from a real turn
 APP_URL=… node test/shots.mjs <label>  # design review: boot, empty, chat, settings × desktop/mobile
 APP_URL=… node test/e2e-sidebar.mjs   # desktop persistent sidebar (collapse/persist, live running→done-unread rows) + phone drawer regression, stubbed spawns
+APP_URL=… node test/apps.mjs          # offline: Apps view — list/open/teardown, a turn finishing while open, rescan, 320/390/412 px
 ```
 
 `test/mock-turn.mjs` is the shared stub those offline drivers use: it replaces
