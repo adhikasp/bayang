@@ -59,8 +59,8 @@ const prompt = async (p) => {
 
 await boot();
 const fresh = await prompt("/home/user/.config/kelir/prompt.md");
-check("a fresh guest carries the current marker", /bayang-prompt 3/.test(fresh), fresh.split("---")[1]?.trim());
-check("and the apps.md line in its table of contents", /`apps\.md` writing an app/.test(fresh));
+check("a fresh guest carries the current marker", /bayang-prompt 4/.test(fresh), fresh.split("---")[1]?.trim());
+check("and the apps.md line in its table of contents", /`apps\.md` writing an app, embedding one/.test(fresh));
 
 // An old disk: prompt from the previous image (marker 2) plus a user's own note.
 const old = await writePrompt("## This machine <!-- bayang-prompt 2 -->\n\nmy own note\n");
@@ -68,13 +68,13 @@ check("the driver wrote an older prompt to the disk", old.code === 0 && old.byte
 await boot();
 const upgraded = await prompt("/home/user/.config/kelir/prompt.md");
 const [up, upTail] = upgraded.split("---");
-check("an older disk is upgraded to the new prompt", /bayang-prompt 3/.test(up) && /`apps\.md`/.test(up), upTail?.trim());
+check("an older disk is upgraded to the new prompt", /bayang-prompt 4/.test(up) && /`apps\.md`/.test(up), upTail?.trim());
 check("and the old prompt is kept as prompt.md.bak", /BAK/.test(upTail ?? "") && !/NOBAK/.test(upTail ?? ""));
 const bak = await prompt("/home/user/.config/kelir/prompt.md.bak");
 check("the backup is the old prompt, not the new one", /bayang-prompt 2/.test(bak) && /my own note/.test(bak));
 
 // A customised prompt that already carries the marker: hands off.
-const own = await writePrompt("## This machine <!-- bayang-prompt 3 -->\n\nhand-tuned by the agent\n");
+const own = await writePrompt("## This machine <!-- bayang-prompt 4 -->\n\nhand-tuned by the agent\n");
 check("the driver wrote a customised prompt to the disk", own.code === 0 && Number(own.bytes) > 40, JSON.stringify(own));
 await boot();
 const kept = await prompt("/home/user/.config/kelir/prompt.md");

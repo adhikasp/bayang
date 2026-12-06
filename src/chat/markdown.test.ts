@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyImageHref, esc, highlight, renderMarkdown, sniffImageMime, upgradeCode, upgradeImages } from "./markdown.ts";
+import { embedInfo, classifyImageHref, esc, highlight, renderMarkdown, sniffImageMime, upgradeCode, upgradeImages } from "./markdown.ts";
 
 describe("esc", () => {
 	it("escapes every html-significant character", () => {
@@ -369,5 +369,105 @@ describe("upgradeImages", () => {
 				opts(async () => PNG),
 			),
 		).resolves.toBeUndefined();
+	});
+});
+
+describe("app embeds", () => {
+	const box = (text: string): HTMLElement => {
+		const el = document.createElement("div");
+		el.innerHTML = renderMarkdown(text);
+		return el;
+	};
+	const markers = (el: ParentNode) => [...el.querySelectorAll("[data-app-embed]")] as HTMLElement[];
+
+	it("renders ![](app:slug) as an inert block marker", () => {
+		const el = box("Here you go:\n\n![](app:system-info)\n");
+		const [m] = markers(el);
+		expect(markers(el)).toHaveLength(1);
+		expect(m.getAttribute("data-app-embed")).toBe("system-info");
+		expect(m.classList.contains("md-app")).toBe(true);
+		expect(m.hasAttribute("data-app-inline")).toBe(false);
+		expect(m.hasAttribute("data-app-nonce")).toBe(true); // kept for the embed lookup
+		expect(m.children).toHaveLength(0);
+		// lifted out of the paragraph the image syntax put it in
+		expect(m.parentElement).toBe(el);
+		expect(el.querySelector("p")?.textContent).toContain("Here you go");
+	});
+
+	it("renders an ```app <slug>``` fence as the same marker", () => {
+		const el = box("```app system-info\nignored\n```\n");
+		const [m] = markers(el);
+		expect(m.getAttribute("data-app-embed")).toBe("system-info");
+		expect(el.querySelector(".code")).toBeNull();
+	});
+
+	it("renders ```html-app``` as an inline marker whose HTML is kept out of the DOM", () => {
+		const html = '<div class="app-x">hi</div><script>window.__ran = 1</script>';
+		const el = box("```html-app\n" + html + "\n```\n");
+		const [m] = markers(el);
+		expect(m.getAttribute("data-app-inline")).toBe("1");
+		expect(m.getAttribute("data-app-embed")).toBe("inline-1");
+		expect(m.textContent).toBe("");
+		expect(el.querySelector("script")).toBeNull();
+		expect(embedInfo(m)?.html?.trim()).toBe(html);
+	});
+
+	it("numbers several inline apps so each keeps its own body", () => {
+		const el = box("```html-app\n<p>one</p>\n```\n\n```html-app\n<p>two</p>\n```\n");
+		const ms = markers(el);
+		expect(ms.map((m) => m.getAttribute("data-app-embed"))).toEqual(["inline-1", "inline-2"]);
+		expect(embedInfo(ms[0])?.html?.trim()).toBe("<p>one</p>");
+		expect(embedInfo(ms[1])?.html?.trim()).toBe("<p>two</p>");
+	});
+
+	it("does not mount an unclosed fence: a live stream keeps its code", () => {
+		const streamed = box("Working on it\n\n```app demo\npartial");
+		expect(markers(streamed)).toHaveLength(0);
+		expect(streamed.querySelector(".code")?.textContent).toContain("partial");
+		const closing = box("```app demo\npartial\n```\n");
+		expect(markers(closing)).toHaveLength(1);
+		const inlineOpen = box("```html-app\n<div>half");
+		expect(markers(inlineOpen)).toHaveLength(0);
+		expect(inlineOpen.querySelector(".code")).not.toBeNull();
+	});
+
+	it("leaves an ordinary fence, and an app fence with a bad slug, as text", () => {
+		const js = box("```js\nconsole.log(1)\n```");
+		expect(markers(js)).toHaveLength(0);
+		expect(js.querySelector(".code")).not.toBeNull();
+		const bad = box("```app ../etc/passwd\nx\n```");
+		expect(markers(bad)).toHaveLength(0);
+		expect(bad.textContent).toContain("Not an app name");
+		const badImg = box("![](app:../etc)");
+		expect(markers(badImg)).toHaveLength(0);
+		expect(badImg.textContent).toContain("Not an app name");
+	});
+
+	it("an app href that names nothing renders no image", () => {
+		const el = box("![](app:)");
+		expect(el.querySelector("img")).toBeNull();
+		expect(markers(el)).toHaveLength(0);
+	});
+
+	it("model html cannot mint a marker (the nonce check)", () => {
+		const forged = [
+			'<span class="md-app" data-app-embed="demo"></span>',
+			'<div class="md-app" data-app-embed="inline-1" data-app-inline="1"></div>',
+			'<div data-app-embed="demo" data-app-nonce="guessed"></div>',
+		];
+		for (const html of forged) {
+			const el = box(html);
+			expect(markers(el), html).toHaveLength(0);
+		}
+	});
+
+	it("prints the alt text of a non-app image scheme exactly as before", () => {
+		expect(box("![shot](file:///etc/passwd.png)").textContent.trim()).toBe("shot");
+	});
+
+	it("keeps other markdown around an embed", () => {
+		const el = box("**before**\n\n![](app:demo)\n\n**after**\n");
+		expect(el.querySelectorAll("strong")).toHaveLength(2);
+		expect(markers(el)).toHaveLength(1);
 	});
 });

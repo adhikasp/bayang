@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { STYLE_ATTR, WRAPPER_CLASS, mountApp, planApp, removeAllApps } from "./loader.ts";
+import { MOUNT_REGISTRY, STYLE_ATTR, WRAPPER_CLASS, mountApp, mountRegistry, planApp, removeAllApps, scopeScript } from "./loader.ts";
 
 const DOC = `<!doctype html>
 <html><head><title>Demo</title>
@@ -219,5 +219,131 @@ describe("removeAllApps", () => {
 		removeAllApps(document, root);
 		expect(document.head.querySelectorAll(`style[${STYLE_ATTR}]`)).toHaveLength(0);
 		expect(root.childNodes).toHaveLength(0);
+	});
+});
+
+describe("the per-mount bayang binding", () => {
+	const inert = () => {};
+	/** The text of the one classic script a mount inserted (jsdom will not run it). */
+	const captured = (code: string, binding?: object, kind: "classic" | "module" = "classic") => {
+		let text = "";
+		const mounted = mountApp(planApp(kind === "classic" ? `<script>${code}</script>` : `<script type="module">${code}</script>`, "b"), {
+			slug: "b",
+			root,
+			head: document.head,
+			binding,
+			runClassic: (node) => {
+				text = node.textContent ?? "";
+			},
+			importModule: async () => ({}),
+			blobUrl: (c) => {
+				text = c;
+				return "blob:x";
+			},
+			revoke: () => {},
+		});
+		return { mounted, text: () => text };
+	};
+
+	it("scopes a classic script to a function taking `bayang`", async () => {
+		const b = { run: async () => {} };
+		const { mounted, text } = captured("bayang.run('uname');", b);
+		await mounted.ready;
+		expect(text()).toMatch(/^\(function \(bayang\) \{/);
+		expect(text()).toContain("bayang.run('uname')");
+		expect(text()).toContain(MOUNT_REGISTRY);
+	});
+	it("leaves a script alone when the mount has no binding (the viewer)", async () => {
+		const { mounted, text } = captured("bayang.run('x')");
+		await mounted.ready;
+		expect(text()).toBe("bayang.run('x')");
+	});
+	it("drops a trailing top-level return that a function body would reject", () => {
+		expect(scopeScript("classic", "if (x) { go() }\nreturn;", "m1", true)).not.toMatch(/return;?\s*\n\}\)\(/);
+		// and a return in the middle stays: one that the app's own function owns.
+		expect(scopeScript("classic", "function f() { return 1 }", "m1", true)).toContain("return 1");
+	});
+	it("declares the module's binding out of the registry, ahead of its own code", () => {
+		const out = scopeScript("module", "const a = 1;\nawait go();", "m1", true);
+		expect(out).toContain(`globalThis.${MOUNT_REGISTRY}.get("m1")`);
+		expect(out.indexOf("const bayang")).toBeLessThan(out.indexOf("const a = 1;"));
+	});
+	it("skips leading comments and imports, so the binding is initialised first", () => {
+		for (const lead of ["// a note\n", "/* block */\n", "/* multi\nline */\n"]) {
+			const out = scopeScript("module", `${lead}const x = 1;`, "m9", true);
+			expect(out.startsWith(lead), lead).toBe(true);
+			expect(out.slice(lead.length).startsWith(`\nconst bayang = globalThis.${MOUNT_REGISTRY}.get("m9");`), lead).toBe(true);
+			expect(out).toContain("const x = 1;");
+		}
+		// an `import` line (declarations hoist, but nothing may read bayang earlier)
+		const withImport = scopeScript("module", "import a from './a.js';\nawait a();", "m2", true);
+		expect(withImport.indexOf("const bayang")).toBeGreaterThan(withImport.indexOf("./a.js"));
+		expect(withImport.indexOf("const bayang")).toBeLessThan(withImport.indexOf("await a();"));
+	});
+	it("registers the bridge for the mount's scripts and drops it on destroy", () => {
+		const b1 = { id: "one" };
+		const b2 = { id: "two" };
+		const m1 = mountApp(planApp("<p>a</p>", "a"), {
+			slug: "a",
+			root,
+			head: document.head,
+			binding: b1,
+			mountId: "mount-one",
+			runClassic: inert,
+			importModule: async () => ({}),
+		});
+		const m2 = mountApp(planApp("<p>b</p>", "b"), {
+			slug: "b",
+			root,
+			head: document.head,
+			binding: b2,
+			mountId: "mount-two",
+			runClassic: inert,
+			importModule: async () => ({}),
+		});
+		expect(mountRegistry().get("mount-one")).toBe(b1);
+		expect(mountRegistry().get("mount-two")).toBe(b2);
+		m1.destroy();
+		expect(mountRegistry().has("mount-one")).toBe(false);
+		expect(mountRegistry().get("mount-two")).toBe(b2);
+		m2.destroy();
+		expect(mountRegistry().has("mount-two")).toBe(false);
+	});
+	it("gives each mount its own style tags, so one teardown keeps the other's CSS", () => {
+		const opts = { slug: "demo", root, head: document.head, runClassic: inert, importModule: async () => ({}) };
+		const a = mountApp(planApp("<style>.app-demo p{color:red}</style><p>a</p>", "demo"), opts);
+		const b = mountApp(planApp("<style>.app-demo p{color:red}</style><p>b</p>", "demo"), opts);
+		expect(a.mountId).not.toBe(b.mountId);
+		expect(document.head.querySelectorAll(`style[${STYLE_ATTR}="demo"]`)).toHaveLength(2);
+		a.destroy();
+		const left = [...document.head.querySelectorAll(`style[${STYLE_ATTR}="demo"]`)];
+		expect(left).toHaveLength(1);
+		expect(left[0].getAttribute("data-app-mount")).toBe(b.mountId);
+		expect(root.querySelector(`[data-app-mount="${b.mountId}"]`)).not.toBeNull();
+		b.destroy();
+	});
+	it("a module's binding is a real lexical one, not the global", () => {
+		const b = { who: "mine" };
+		mountRegistry().set("m-mod", b);
+		globalThis.window = globalThis.window ?? ({} as never);
+		const wrapped = scopeScript("module", "export const got = bayang.who;", "m-mod", true);
+		const url = `data:text/javascript,${encodeURIComponent(wrapped)}`;
+		return import(/* @vite-ignore */ url).then((m) => {
+			expect(m.got).toBe("mine");
+			mountRegistry().delete("m-mod");
+		});
+	});
+	it("a classic script's binding is a real lexical one, not the global", () => {
+		// The wrapper is what makes `bayang` in the script's own top level the
+		// mount's bridge; a later `window.bayang = …` cannot move it.
+		const b = { who: "mine" };
+		mountRegistry().set("m-real", b);
+		const wrapped = scopeScript("classic", "return bayang.who;", "m-real", true);
+		const got = new Function(`return ${wrapped}`)();
+		expect(got).toBe("mine");
+		mountRegistry().delete("m-real");
+		// Without a mount in the registry the same script sees nothing, never
+		// the viewer's bridge: the binding is looked up by mount id.
+		expect(() => new Function(`return ${wrapped}`)()).toThrow();
 	});
 });
