@@ -66,7 +66,7 @@ mkdir -p "$R/etc/skel/.config/kelir"
 	cat /in/prompt.md 2>/dev/null || :
 	cat <<'PROMPT'
 
-## This machine <!-- bayang-prompt 3 -->
+## This machine <!-- bayang-prompt 4 -->
 
 - You are kelir in a **browser tab**, inside the bayang app: a small Alpine Linux on
   WebAssembly (aarch64), user `user` (not root), cwd under `/home/user`. The page runs
@@ -80,11 +80,14 @@ mkdir -p "$R/etc/skel/.config/kelir"
   it calls this guest through `window.bayang` (`run`, `exec`, `read`, `write`, `list`).
   Asked for one, write that single file and read `apps.md` first — the conventions there
   (scoped CSS, `onCleanup`, a fresh shell per call) are what makes it work.
+- An app also runs **live inside your answer**: `![](app:<slug>)` or a ```app <slug>```
+  fence embeds it in the chat, and a ```html-app``` fence shows one you have not saved.
+  Up to 4 per chat. That syntax and the per-mount `bayang` rules are in `apps.md`.
 - Details, read only when the task needs them (`/usr/share/bayang/docs/`):
   `machine.md` guest and limits · `python.md` pip, wheels · `network.md` modes, how to
   tell · `machines.md` machines and chats · `storage.md` disk, uploads, export ·
   `environment.md` Settings → Environment variables · `models.md` providers, on-device
-  limits · `apps.md` writing an app · `source.md` bayang's repo.
+  limits · `apps.md` writing an app, embedding one in a reply · `source.md` bayang's repo.
 PROMPT
 } >"$R/etc/skel/.config/kelir/prompt.md"
 mkdir -p "$R/home/user/.config/kelir"

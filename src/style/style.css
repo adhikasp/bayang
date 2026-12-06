@@ -562,6 +562,166 @@ main {
 	content: " — could not load";
 	color: var(--err);
 }
+/* An app embedded in a message: a live mount in a bordered frame, with a small
+   header (its name, where it lives, and the way to the full Apps view). It gets
+   a max height and scrolls inside itself, so a tall app cannot swallow the
+   transcript (the latest message must stay reachable). */
+.msg .body .md-app {
+	display: block;
+	margin: 0.85em 0;
+}
+.msg .body .md-app-frame {
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface);
+	overflow: hidden;
+}
+.msg .body .md-app-head {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 7px 10px;
+	border-bottom: 1px solid var(--line);
+	background: var(--surface-2);
+	font-size: 12px;
+	min-width: 0;
+}
+.msg .body .md-app-name {
+	font-weight: 600;
+	color: var(--text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	flex: 0 1 auto;
+}
+.msg .body .md-app-slug {
+	font-family: var(--mono);
+	font-size: 11px;
+	color: var(--dim);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.msg .body .md-app-open {
+	flex: 0 0 auto;
+	margin-left: auto;
+	font: inherit;
+	font-size: 11.5px;
+	color: var(--dim);
+	background: none;
+	border: 0;
+	padding: 0 0 0 6px;
+	cursor: pointer;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+.msg .body .md-app-open:hover {
+	color: var(--text);
+}
+.msg .body .md-app-body {
+	padding: 12px;
+	max-height: 420px;
+	overflow: auto;
+	overscroll-behavior: contain;
+	color: var(--text);
+}
+/* An app's controls inherit the system's shape inside an embedded frame too:
+   the viewer's .app-root rules are written for exactly this, so both scopes
+   share them rather than an embedded app looking like bare user-agent HTML. */
+.msg .body .md-app-body input,
+.msg .body .md-app-body select,
+.msg .body .md-app-body textarea,
+.msg .body .md-app-body button {
+	font: inherit;
+}
+.msg .body .md-app-body :where(button, input[type="submit"]) {
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-sm);
+	background: var(--surface-2);
+	color: var(--text);
+	padding: 6px 12px;
+	cursor: pointer;
+}
+.msg .body .md-app-body :where(button:hover, input[type="submit"]:hover) {
+	background: var(--surface-3);
+}
+.msg .body .md-app-body :where(input, select, textarea) {
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-sm);
+	background: var(--surface);
+	color: var(--text);
+	padding: 6px 10px;
+}
+/* A failed load, in place: never an empty box. */
+.msg .body .md-app-fail {
+	margin: 0.85em 0;
+	padding: 12px 14px;
+	border-radius: var(--r-md);
+	border: 1px solid color-mix(in srgb, var(--err) 35%, transparent);
+	background: var(--err-soft);
+	font-size: 13px;
+}
+.msg .body .md-app-fail p {
+	margin: 0 0 6px;
+}
+.msg .body .md-app-fail p:last-child {
+	margin-bottom: 0;
+}
+.msg .body .md-app-fail code {
+	font-family: var(--mono);
+}
+.msg .body .md-app-fail-line {
+	margin: 6px 0 0;
+	font-size: 12.5px;
+	color: var(--err);
+}
+/* The one-line fallback: over the cap, or a slug that is not an app name. */
+.msg .body .md-app-more,
+.msg .body .md-app-bad {
+	margin: 0.85em 0;
+	padding: 8px 12px;
+	border: 1px dashed var(--line-strong);
+	border-radius: var(--r-sm);
+	font-size: 12.5px;
+	color: var(--text-2);
+}
+.msg .body .md-app-more code {
+	font-family: var(--mono);
+	color: var(--dim);
+}
+@media (max-width: 760px) {
+	/* On a phone the header becomes two rows on purpose: the name and the way out
+	   share the first (the name truncating), and the path takes the second. The
+	   flex-wrap it replaces pushed "Open in Apps" onto a third row of its own. */
+	.msg .body .md-app-head {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-areas:
+			"name open"
+			"slug slug";
+		align-items: center;
+		gap: 1px 10px;
+	}
+	.msg .body .md-app-name {
+		grid-area: name;
+	}
+	.msg .body .md-app-slug {
+		grid-area: slug;
+	}
+	.msg .body .md-app-open {
+		grid-area: open;
+		margin-left: 0;
+		padding-left: 0;
+	}
+	.msg .body .md-app-body {
+		padding: 10px;
+		max-height: 60vh;
+	}
+}
 .msg .body hr {
 	border: 0;
 	border-top: 1px solid var(--line);

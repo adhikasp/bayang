@@ -295,16 +295,104 @@ and interval with `bayang.onCleanup`, and remember each call is a **fresh shell*
 `export`, no background state; put multi-line work in a file next to `index.html` and run it.
 
 Tests: `test/apps.mjs` (view, offline), `test/apps-bridge.mjs` (bridge + failure modes, offline),
-`test/apps-dogfood.mjs` (the three dogfood apps in the real guest), `test/apps-prompt.mjs` (the
-prompt marker in a real guest, no turn) and `test/apps-author.mjs` (a real turn: kelir is asked for
-an app and what it wrote is opened and checked). `test/apps-mock.mjs` is the guest stub,
-`test/apps-dogfood-apps.mjs` holds the three apps' HTML so the offline and real-guest drivers seed
-byte-identical files.
+`test/apps-embed.mjs` (embeds in a reply, offline), `test/apps-dogfood.mjs` (the three dogfood apps
+in the real guest), `test/apps-prompt.mjs` (the prompt marker in a real guest, no turn) and
+`test/apps-author.mjs` (a real turn: kelir is asked for an app and what it wrote is opened and
+checked). `test/apps-mock.mjs` is the guest stub, `test/apps-dogfood-apps.mjs` holds the three
+apps' HTML so the offline and real-guest drivers seed byte-identical files, and
+`test/apps-embed-shots.mjs` is the design review (two live embeds, desktop + phone, dark + light).
 
 The agent learns the convention from the image, not from this file: `image/docs/apps.md` is the
 how-to (baked to `/usr/share/bayang/docs/`) and the prompt block names it in its TOC. Change the
 bridge API and that doc has to change with it — `test/apps-author.mjs` is what fails when the two
 drift.
+
+## An app embedded in a reply (live, in the chat)
+
+A reply can run an app **inside its own message** — live and usable, not a card and not a link
+to the Apps page. Three spellings, all ordinary markdown:
+
+````markdown
+![](app:system-info)          <!-- an app on the disk, image style -->
+```app system-info             <!-- the same app, fence style -->
+```
+
+```html-app                    <!-- an app that is not saved yet: this fence IS its index.html -->
+<!doctype html> …
+```
+````
+
+`src/apps/embed.ts` is the DOM-free half: `parseAppHref`, `fenceKind`, `isClosedFence`,
+`markerHtml`, and `planEmbeds` (which markers may mount, given a `limit` and an `inlineHtml`
+lookup), plus `frameHtml` / `noticeHtml` / `failureHtml`, the three boxes a person sees. `EMBED_MAX`
+is 4 live mounts per conversation view; a fifth becomes one line with **Open in Apps**.
+`embedRoom(mounted, reserved)` is how a pass gets its `limit`, and it is the only subtle part: a
+mount reads its app from the guest (an await), so a pass cannot just read the count and hand out
+slots. It claims `plan.live.length` slots synchronously in `view.embedsReserved` before the first
+await and returns each in a `finally`. Without that, two bodies mounting in one tick — two steps
+of a turn, a replay racing a live bubble — each saw the full cap and started eight apps instead
+of four (found by hand, now a check in `test/apps-embed.mjs`).
+
+The path is split across three modules on purpose:
+
+- **`src/chat/markdown.ts` stays pure and sanitised.** Its renderer emits an *inert* marker for
+  the three spellings (a bare element with the slug), never the app's HTML; DOMPurify runs over
+  it like anything else; a post-sanitise pass removes any marker that lacks this render's random
+  nonce, so model HTML cannot mint one. The inline kind's body never enters the DOM at all — it
+  is kept in a module `Map` keyed by nonce + id, and `embedInfo(el)` is how the mount pass gets
+  it back (the bubble is written with `innerHTML`, so a `WeakMap` by element would be lost).
+- **`src/app.mjs` mounts.** `upgradeEmbeds(root, view)` runs *after the bubble is in the
+  document* (in `addMessage`, last) because a mount awaits a guest read; it claims each marker
+  (`data-app-state`), reads `~/apps/<slug>/index.html` (+ manifest) or takes the fence body,
+  builds a bridge, and calls the existing `mountApp` with `root` = the frame's body instead of
+  `#app-root`. A failed read or a bad slug becomes a visible box in place, never blank.
+- **`src/apps/loader.ts`** needed two options for this: `root` was already a parameter, and
+  `mountId` + `binding` are new. See below.
+
+### One bridge per mount, and which `bayang` a script sees
+
+Several embeds and the Apps viewer must coexist, so `window.bayang` cannot be *the* bridge any
+more. Each mount gets its own `createBridge(...)`; `app.mjs` installs `window.bayang` as an
+**accessor** that answers with the viewer's bridge while the viewer has an app open, and with the
+first live embed's otherwise (`currentBridge`/`syncBayangGlobal`). The app's *own* scripts get the
+guaranteed binding from `loader.ts`:
+
+- **module**: `const bayang = globalThis.__bayangMounts.get("<mountId>")` is injected in front
+  of the module's statements (after its leading comments and `import` declarations, which hoist
+  anyway). A bare `bayang-mount:` specifier would need an import map and the app is a blob URL,
+  so a registry lookup it is. It is a real module-scope lexical binding and wins over
+  `window.bayang` at the module's top level.
+- **classic**: the body is wrapped in `(function (bayang) { … })(registry.get(id))`, so `bayang`
+  at the top level is a parameter, not a global.
+
+`mountRegistry()` is that map; `destroy()` removes the entry. **Limits**, documented in
+`image/docs/apps.md`: something that never says `bayang` (a bare `run(…)` or an explicit
+`window.bayang`) reads the global, which belongs to whichever app the accessor picked, and a
+callback that runs *after* teardown (a `setTimeout` nobody registered) reads that same global,
+by then another app's or nobody's. Not in this PR, worth following up: unified bridges, a
+one-shot sandbox per embed, an embed-only bridge that exposes no `dir`.
+
+### Lifecycle, streaming, and the cost of a replay
+
+- **Mount on render, tear down on leave.** A view keeps its devices' refs in `view.embeds`
+  (`Map<mountId, {bridge, mounted, el}>`). `clearEmbeds(view)` runs the app's cleanups in
+  reverse, destroys the wrapper and its tagged `<style>` tags, drops the registry entry, and
+  empties the frame's body (the frame stays, so the bubble does not reflow under the reader).
+  Called by `resetView` (a replay), `dropView` (a finished view going away), `deleteConvo`, and
+  **explicitly by `switchConvo`/`newConvo` for the view being left** — a running turn's view is
+  kept while hidden, and its apps would otherwise keep running in a chat nobody is looking at.
+  `showConvo`'s `else` branch calls `remountEmbeds(view)` for that kept case, so coming back
+  mounts them again instead of showing empty boxes.
+- **Streaming never mounts early.** A bubble's text is always a whole step's, and a fence that is
+  still open — the shape a streamed reply has — is rendered as *code* by markdown.ts
+  (`isClosedFence`), so it produces no marker at all. There is no "wait for turn end" flag.
+- **A replay mounts again, and that is the point.** Re-opening a chat re-renders its markdown, so
+  its embeds start again; the cap keeps a long transcript from starting forty processes. A
+  person can share or import a home directory whose events carry an embed — that is the same
+  accepted risk as the Apps viewer (an app is trusted code, no iframe, no sandbox), and it means
+  *a prompt-injected transcript runs script when it is opened*. Docs say so. There is
+  deliberately **no kill switch**: an app is a script in this repo, and the honest control is
+  not opening a home you do not trust.
 
 ## Serve
 
@@ -355,6 +443,8 @@ APP_URL=… node test/nav-shots.mjs      # the sidebar in every view: chat, Apps
 APP_URL=… node test/e2e-sidebar.mjs   # desktop persistent sidebar (collapse/persist, live running→done-unread rows) + phone drawer regression, stubbed spawns
 APP_URL=… node test/apps.mjs          # offline: Apps view — list/open/teardown, a turn finishing while open, rescan, 320/390/412 px
 APP_URL=… node test/apps-bridge.mjs   # offline: window.bayang round-trips, onCleanup, timeout/over-cap, path guard
+APP_URL=… node test/apps-embed.mjs    # offline: an app embedded in a reply — per-mount bridge, teardown, cap, failure box, 320/390/412 px
+APP_URL=… node test/apps-embed-shots.mjs  # design review: two live embeds × desktop/phone × dark/light (OUT=dir, default /tmp/embed-shots)
 APP_URL=… node test/apps-dogfood.mjs  # real guest: system-info, file-browser, python-data apps end to end
 APP_URL=… node test/apps-prompt.mjs   # real guest: the prompt marker upgrades an old disk, keeps a customised one
 APP_URL=… node test/apps-author.mjs   # real turn: ask kelir for an app, then open what it wrote
@@ -396,7 +486,8 @@ scripts/build-image.mjs  the image bake (slow, Docker) → vendor/image.erofs
 scripts/vendor.mjs       copies the runtime assets into dist/ after a Vite build
 scripts/deploy.mjs       rsync dist/ (+ .br/.gz sidecars) to gatotkaca
 src/apps/model.ts        an app's scan/parse/validate: AppInfo, SCAN_CMD, parseScan, sanitizeManifest
-src/apps/loader.ts       app HTML → DOM: planApp (what goes where), mountApp, tagged teardown
+src/apps/embed.ts        an app embedded in a reply: the marker, the mount plan, the frame/failure/notice boxes
+src/apps/loader.ts       app HTML → DOM: planApp (what goes where), mountApp, tagged teardown, the per-mount bayang binding
 src/apps/bridge.ts       window.bayang: run/exec/read/write/list over one kernel.exec each
 tests/smoke.spec.ts      the Playwright suite CI can run: no key, no model turn
 test/                    the by-hand drivers, and mock-turn.mjs (the offline turn stub)
