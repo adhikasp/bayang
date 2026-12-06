@@ -584,7 +584,24 @@ main {
 	padding: 8px 12px;
 	text-align: left;
 	border-bottom: 1px solid var(--line);
-	white-space: nowrap;
+	vertical-align: top;
+	/* A short token like `#1` or `ok` must not be sliced down the middle;
+	   a bare minimum keeps a narrow column readable while long prose
+	   still wraps below it. */
+	min-width: 3.5em;
+	white-space: normal;
+}
+/* Cells wrap: a long Contents cell must break inside its own column
+   instead of pushing the table sideways. `anywhere` (not `break-word`) is
+   what shrinks the table's min-content width, so the auto layout fits the
+   reply column at any viewport width. */
+.msg .body td {
+	overflow-wrap: anywhere;
+}
+/* Headers keep whole words (`break-word` breaks a word only when it cannot
+   fit at all), so a narrow table reads `Tests`, not `Test / s`. */
+.msg .body th {
+	overflow-wrap: break-word;
 }
 .msg .body tbody tr:last-child td {
 	border-bottom: 0;
