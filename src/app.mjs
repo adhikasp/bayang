@@ -98,7 +98,7 @@ const GO_MODELS_URL = "https://opencode.ai/inference/go/v1/models"; // answers C
 const FREE_ORIGIN = globalThis.__bayangFreeOrigin || "https://bayang.adhikasp.id/free";
 const FETCH_HOSTS = { "openrouter.ai": "https://openrouter.ai", "free.bayang": FREE_ORIGIN };
 const FREE_BASE_URL = "http://free.bayang/v1";
-const FREE_DEFAULT_MODEL = "recursive/flint-v1.1:free";
+const FREE_DEFAULT_MODEL = "liquid/lfm-3-1.7b:free";
 // kelir only knows its own providers: a free-trial chat is an "openrouter" session to it, with another base URL and key.
 const kelirProvider = (p) => (p === "free" ? "openrouter" : p);
 const FETCH_BASE_URL = "http://openrouter.ai/api/v1";
