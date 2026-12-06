@@ -9,6 +9,7 @@ import { loadVm } from "./kernel/vm.ts";
 import { MAX_GUEST_IMAGE_BYTES, esc, renderMarkdown, upgradeCode, upgradeImages } from "./chat/markdown.ts";
 import { initialState, isBlobRef, parseLine, reduce, splitLines } from "./chat/events.ts";
 import { icon } from "./ui/icon.ts";
+import { navMarkup } from "./ui/nav.ts";
 
 // The kernel SDK is loaded at runtime (dist/vm/, verbatim: see kernel/vm.ts).
 let createKernel, NetStack, resetDataDisk;
@@ -863,6 +864,7 @@ function closeSettings() {
 	settingsEl.classList.add("hidden");
 	document.body.classList.remove("view-settings");
 	$("set-back").classList.add("hidden");
+	syncNav();
 }
 // First open: one decision, one big button. Everything else is behind "More options".
 let stopWelcomeDemo = null;
@@ -895,7 +897,8 @@ $("wel-more").addEventListener("click", () => {
 	openSettings({ required: true });
 });
 function openSettings({ required = false, localNetwork = false } = {}) {
-	if (!isDesktop()) setDrawer(false); // Settings is a full page; on desktop CSS hides the sidebar there
+	closeOthers("settings-btn"); // it is a page over the chat: nothing else stays open under it
+	if (!isDesktop()) setDrawer(false); // a phone shows one thing at a time: close the overlay
 	const s = loadSettings();
 	for (const r of settingsEl.querySelectorAll('input[name="src"]')) r.checked = r.value === s.provider;
 	paintSource();
@@ -939,6 +942,7 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	$("set-back").classList.toggle("hidden", required || localNetwork);
 	// No autofocus (it popped the keyboard on phones); only the one-click grant needs focus.
 	if (localNetwork) setTimeout(() => $("set-save")?.focus(), 30);
+	syncNav();
 }
 for (const r of settingsEl.querySelectorAll('input[name="net"]')) {
 	r.addEventListener("change", () => {
@@ -956,14 +960,15 @@ $("wisp-local").addEventListener("click", () => {
 	paintNetLock();
 	askLocalNetwork(LOCAL_WISP);
 });
-$("settings-btn").addEventListener("click", () => {
+// Settings reached from the sidebar (as opposed to forced open by the boot):
+// opening it is also a gesture, and the local Wisp pick made here can ask for
+// the local-network permission now, so the reload it triggers finds it settled.
+function openSettingsFromNav() {
 	openSettings();
-	// Picking a local Wisp here and saving is also a gesture: ask now, so the
-	// reload it triggers finds the permission already settled.
 	if (settingsEl.querySelector('input[name="net"]:checked')?.value === "custom" && isLocalWisp($("set-wisp").value)) {
 		askLocalNetwork($("set-wisp").value.trim());
 	}
-});
+}
 const leaveSettings = () => {
 	if (isSettingsOpen() && !settingsEl.dataset.required && !settingsEl.dataset.localNetwork) closeSettings();
 };
@@ -1960,7 +1965,7 @@ function openApps() {
 	document.body.classList.add("view-apps");
 	appsEl.classList.add("open");
 	appsEl.classList.remove("hidden");
-	$("apps-btn").setAttribute("aria-expanded", "true");
+	syncNav();
 	refreshApps();
 }
 
@@ -1969,7 +1974,7 @@ function closeApps() {
 	appsEl.classList.remove("open");
 	appsEl.classList.add("hidden");
 	document.body.classList.remove("view-apps");
-	$("apps-btn").setAttribute("aria-expanded", "false");
+	syncNav();
 }
 
 function showAppsList() {
@@ -2074,7 +2079,8 @@ function closeApp() {
 	showAppsList();
 }
 
-$("apps-btn").addEventListener("click", () => (isAppsOpen() ? closeApps() : openApps()));
+// The nav buttons come from the registry (see NAV below): no per-feature
+// listener here, and closing an app returns to the conversation list as before.
 $("apps-reload").addEventListener("click", () => refreshApps());
 $("app-back").addEventListener("click", () => {
 	closeApp();
@@ -2099,6 +2105,128 @@ document.addEventListener("keydown", (e) => {
 		refreshApps();
 	} else closeApps();
 });
+
+// ---- the sidebar's destinations -----------------------------------------
+// The sidebar is the home of every feature entry point: New chat, then this
+// registry, then the conversations. A destination is one entry — id (its DOM
+// id and key), label/icon (what the button says), and the handlers that open,
+// close and report it. `navMarkup` (src/ui/nav.ts) renders the buttons; this
+// file is the only place that knows what they do, because opening a view is
+// the page's job. Adding a feature is one entry here and nothing else: no
+// markup in index.html, no bespoke CSS, no header button.
+//
+// Invariants the paint below keeps, whatever is in the list:
+//   - at most one destination is open (opening one closes the others),
+//     except Settings, which the first run and the local-network grant force
+//     open and which no other entry may close while it is required;
+//   - the active one is highlighted (aria-current) and reports expanded;
+//   - `needsBoot` entries are disabled until the guest is up;
+//   - every entry can be closed by clicking it again.
+const NAV = [
+	{
+		id: "apps-btn",
+		label: "Apps",
+		icon: "apps",
+		title: "Apps: pages kelir wrote for this machine",
+		controls: "apps",
+		needsBoot: true,
+		isOpen: () => isAppsOpen(),
+		open: () => openApps(),
+		close: () => closeApps(),
+	},
+	{
+		id: "settings-btn",
+		label: "Settings",
+		icon: "sliders",
+		title: "Settings: API key and network",
+		controls: "settings",
+		section: "footer",
+		isOpen: () => isSettingsOpen(),
+		open: openSettingsFromNav,
+		close: () => leaveSettings(),
+		// Settings is the one destination the page can force open (no key yet,
+		// local network unasked). While it is, it is not a thing to close.
+		closable: () => !settingsEl.dataset.required && !settingsEl.dataset.localNetwork,
+	},
+];
+const navMainEl = $("nav-main");
+const navFootEl = $("nav-foot");
+const destById = (id) => NAV.find((d) => d.id === id);
+
+/** The destination the drawer should highlight: the one open, if any. */
+const activeDest = () => NAV.find((d) => d.isOpen()) || null;
+
+/** Repaint every nav button's live state from the destinations themselves. */
+function syncNav() {
+	const active = activeDest();
+	for (const d of NAV) {
+		const el = $(d.id);
+		if (!el) continue;
+		const open = active?.id === d.id;
+		el.classList.toggle("active", open);
+		if (open) el.setAttribute("aria-current", "page");
+		else el.removeAttribute("aria-current");
+		if (el.hasAttribute("aria-controls")) el.setAttribute("aria-expanded", String(open));
+		if (d.needsBoot) el.disabled = !booted;
+	}
+}
+
+/** Close every destination except `keepId` (they are pages, not tabs).
+ *  Returns whether the one to keep may open at all: a destination that refuses
+ *  to close (the forced Settings) wins over a newcomer. */
+function closeOthers(keepId) {
+	for (const d of NAV) {
+		if (d.id === keepId || !d.isOpen()) continue;
+		if (d.closable && !d.closable()) return false;
+		d.close();
+	}
+	return true;
+}
+
+/** Close whatever destination is open, unless it refuses (a forced Settings).
+ *  Returns whether one was, so callers can tell "closed it" from "none open". */
+function closeDest() {
+	const open = activeDest();
+	if (!open) return false;
+	if (open.closable && !open.closable()) return false;
+	open.close();
+	syncNav();
+	return true;
+}
+
+/** Open one destination, closing the others first. */
+function openDest(id) {
+	const d = destById(id);
+	if (!d || d.isOpen()) return; // an open one is a toggle (see toggleDest)
+	if (closeOthers(d.id)) d.open();
+}
+
+/** A nav click: open it, or close it when it is already the open one. */
+function toggleDest(id) {
+	const d = destById(id);
+	if (!d) return;
+	if (d.isOpen()) {
+		closeDest();
+		return;
+	}
+	openDest(id);
+}
+
+// Render from the registry once; the buttons never change identity afterwards,
+// so paint only has to touch their state.
+function paintNav() {
+	navMainEl.innerHTML = navMarkup(NAV, "main");
+	navFootEl.innerHTML = navMarkup(NAV, "footer");
+	// One delegated listener for the whole drawer nav, so a new entry needs no
+	// listener of its own.
+	const onClick = (e) => {
+		const b = e.target.closest("button[data-dest]");
+		if (b && !b.disabled) toggleDest(b.dataset.dest);
+	};
+	navMainEl.addEventListener("click", onClick);
+	navFootEl.addEventListener("click", onClick);
+	syncNav();
+}
 
 // ---- event log -> chat (live turn and replay share one reducer) -----------
 // What an event *means* lives in chat/events.ts (pure, unit-tested); this only
@@ -2624,6 +2752,7 @@ function setDrawer(open) {
 	if (open) paintConvos();
 }
 syncDrawerChrome();
+paintNav();
 
 // Kelir spills any Payload over 10 KB to `<session>/blobs/<seq>-<field>` in
 // the guest and puts a {spilled, path, bytes, preview} ref in the event
@@ -2768,8 +2897,13 @@ function dropIfUnused(id) {
 }
 async function switchConvo(id) {
 	if (!kernel) return;
+	if (id === convos.active) {
+		closeDest(); // picking the chat you are already on still leaves a destination view
+		if (!isDesktop()) setDrawer(false);
+		return;
+	}
+	closeDest(); // a destination is a page over the chat: picking a chat leaves it
 	if (!isDesktop()) setDrawer(false); // on desktop the sidebar stays put
-	if (id === convos.active) return;
 	const oldId = convos.active;
 	dropIfUnused(oldId);
 	convos.active = id;
@@ -2785,6 +2919,7 @@ async function switchConvo(id) {
 }
 async function newConvo() {
 	if (!kernel) return;
+	closeDest(); // New chat also leaves a destination view
 	if (!isDesktop()) setDrawer(false); // on desktop the sidebar stays put
 	const cur = convoById(convos.active);
 	if (cur && !cur.used) {
@@ -3681,7 +3816,7 @@ async function boot(settings) {
 	sendEl.disabled = false;
 	modelEl.disabled = false;
 	setStatus("ready", "ok");
-	$("apps-btn").disabled = false;
+	syncNav(); // the disabled-until-booted destinations wake up here
 	// Don't pop the on-screen keyboard on touch devices; the user taps the box.
 	if (window.matchMedia("(hover: hover)").matches) promptEl.focus();
 	if (DEBUG) window.__kelir = {

@@ -1,4 +1,5 @@
 import { chromium, devices } from "playwright-core";
+import { clickDest } from "./nav-helpers.mjs";
 const U = process.env.APP_URL || "http://127.0.0.1:8791/";
 const b = await chromium.launch({ executablePath: chromium.executablePath(), headless: true, args: ["--no-sandbox"] });
 const c = await b.newContext({ ...devices["Pixel 7"] });
@@ -7,9 +8,8 @@ await c.addInitScript(() => {
 });
 const p = await c.newPage();
 await p.goto(U);
-await p.waitForSelector("#settings-btn:not([disabled])", { timeout: 60000 }).catch(() => {});
 await p.waitForFunction(() => ["ok", "err"].includes(document.querySelector("#status")?.className), { timeout: 120000 });
-await p.click("#settings-btn");
+await clickDest(p, "settings-btn");
 await p.waitForTimeout(400);
 const st = () =>
 	p.evaluate(() => ({

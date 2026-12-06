@@ -200,12 +200,52 @@ no scrim, and switching or starting a chat never closes it. ☰ collapses it
 to 0px (`body.side-closed`, persisted in `localStorage["bayang.sidebar"]`,
 applied by an inline script in `index.html` before first paint); while
 collapsed, ☰ carries a badge counting running (non-active) and done-unread
-chats. Settings hides the sidebar. Below 761px it is the original slide-over
-drawer: scrim, swipe in/out, closes on pick or Escape. `setDrawer` /
-`isDrawerOpen` in `app.mjs` speak both forms (`desktopMq`); rows paint live
-from the `turns` map (pulsing dot + "working") and `attnConvos` (a Map,
-convoId → turn failed: steady green/red dot + bold "done"/"failed" until the
-chat is opened). Covered by `test/e2e-sidebar.mjs`.
+chats. Below 761px it is the original slide-over drawer: scrim, swipe in/out,
+closes on pick or Escape. `setDrawer` / `isDrawerOpen` in `app.mjs` speak both
+forms (`desktopMq`); rows paint live from the `turns` map (pulsing dot +
+"working") and `attnConvos` (a Map, convoId → turn failed: steady green/red
+dot + bold "done"/"failed" until the chat is opened). Covered by
+`test/e2e-sidebar.mjs`.
+
+The sidebar stays visible in **every** view, Settings and Apps included: those
+take the place of the transcript beside it, not of the sidebar. On a phone the
+overlay drawer is the one that closes when a destination opens, so you land on
+the view rather than on a drawer; ☰ stays reachable there (it is how you get
+back to the list), and opening a drawer destination highlights it.
+
+### Sidebar destinations: the registry (`NAV` in `src/app.mjs`)
+
+The sidebar is the home of every feature entry point — New chat, then the
+`NAV` registry, then the conversations, with the footer group under the list.
+The buttons are **rendered from that array**, not written in `index.html`, so
+to add a sidebar feature (or move one there) you add **one entry** and change
+nothing else: no markup, no CSS, no header button.
+
+```js
+{ id: "apps-btn",          // DOM id *and* the destination key (tests use it)
+  label: "Apps", icon: "apps",   // the sprite name, #i-apps (src/ui/icon.ts)
+  title: "Apps: pages kelir wrote for this machine",
+  controls: "apps",        // aria-controls; omit if the entry is not a view
+  section: "footer",       // group: "main" (default, under New chat) or footer
+  needsBoot: true,         // disabled until the guest is up (app.mjs paints it)
+  isOpen: () => isAppsOpen(),     // what the drawer highlights
+  open: () => openApps(),         // open it (the entry's own guard is its own)
+  close: () => closeApps(),       // leave it; omit to make it non-closable
+  closable: () => !required,      // optional: may others/escape close it now
+}
+```
+
+`paintNav()` (called once at startup) renders both groups with `navMarkup`
+from `src/ui/nav.ts` and installs one delegated click listener; `syncNav()`
+re-paints `aria-current`/`aria-expanded`/`disabled` from the entries, and every
+open/close path (`openSettings`, `closeSettings`, `openApps`, `closeApps`,
+`switchConvo`, `newConvo`) calls it. The invariants the paint keeps: at most one
+destination is open (opening one closes the others; Settings forced open by the
+first run or the local-network grant is not closable and wins), the active one
+is highlighted, `needsBoot` entries are disabled before boot, and picking a
+chat or New chat leaves the destination view. `src/ui/nav.ts` is pure and
+unit-tested (`src/ui/nav.test.ts`); `NAV` itself holds the handlers and is
+checked by `test/e2e-sidebar.mjs` and `test/apps.mjs`.
 
 Kelir spills any event Payload over 10 KB to `<session>/blobs/<seq>-<field>`
 in the guest and puts a `{spilled, path, bytes, preview}` ref in the NDJSON
@@ -220,10 +260,10 @@ A kelir-written page becomes an app by being one directory, `~/apps/<slug>/`, wi
 `index.html` (one file, everything inline) and an optional `manifest.json {name, description}`.
 Apps live on the machine's data disk, so each machine has its own and Export home carries them.
 
-The header's grid button (enabled once the guest is up) opens a full page in Settings' place:
-a list scanned from the disk, and a viewer that transplants the app's HTML into the bayang page
-itself — **no iframe and no server** (accepted risk: an app is trusted, like a script in this
-repo). On open, `window.bayang` is installed before any app script runs:
+The **Apps** entry in the sidebar (enabled once the guest is up) opens a full page in the
+chat's place: a list scanned from the disk, and a viewer that transplants the app's HTML into
+the bayang page itself — **no iframe and no server** (accepted risk: an app is trusted, like a
+script in this repo). On open, `window.bayang` is installed before any app script runs:
 
 | call | what it is |
 |---|---|
@@ -301,6 +341,7 @@ APP_URL=… node test/pin-two.mjs        # offline: the second turn resumes the 
 APP_URL=… node test/env-vars.mjs       # offline: Settings → Environment rows reach the spawn, per machine
 APP_URL=… node test/live-shots.mjs     # mid-turn and end-of-turn screenshots from a real turn
 APP_URL=… node test/shots.mjs <label>  # design review: boot, empty, chat, settings × desktop/mobile
+APP_URL=… node test/nav-shots.mjs      # the sidebar in every view: chat, Apps list, an open app, Settings × 1280/412/390/320 (OUT=dir, default /tmp/nav-shots)
 APP_URL=… node test/e2e-sidebar.mjs   # desktop persistent sidebar (collapse/persist, live running→done-unread rows) + phone drawer regression, stubbed spawns
 APP_URL=… node test/apps.mjs          # offline: Apps view — list/open/teardown, a turn finishing while open, rescan, 320/390/412 px
 APP_URL=… node test/apps-bridge.mjs   # offline: window.bayang round-trips, onCleanup, timeout/over-cap, path guard
@@ -308,6 +349,10 @@ APP_URL=… node test/apps-dogfood.mjs  # real guest: system-info, file-browser,
 APP_URL=… node test/apps-prompt.mjs   # real guest: the prompt marker upgrades an old disk, keeps a customised one
 APP_URL=… node test/apps-author.mjs   # real turn: ask kelir for an app, then open what it wrote
 ```
+
+`test/nav-helpers.mjs` holds the two things a driver needs now that destinations live in the
+drawer: `openDrawer(page)` (phone overlay) and `clickDest(page, id)` (open the overlay if the
+width has one, then click the entry — a no-op on desktop, where the sidebar is always there).
 
 `test/mock-turn.mjs` is the shared stub those offline drivers use: it replaces
 `kernel.spawn`, records the argv and env the page would hand the guest, and answers with
@@ -331,6 +376,7 @@ src/kernel/vm.ts       loads the unkernel SDK from dist/vm at runtime
 src/net-fetch.mjs      the fetch()-based NetBackend
 src/local-llm.mjs      wllama in the tab, served to the guest at http://local.llm/v1
 src/ui/icon.ts         the SVG sprite lookup
+src/ui/nav.ts          a drawer destination as data → the nav's markup (pure, unit-tested)
 src/style/style.css    the design system: tokens, dark/light, motion, components
 public/sw.js           service worker: cross-origin isolation + the share target + notifications
 public/manifest.json   installability, icons, the Android share target
