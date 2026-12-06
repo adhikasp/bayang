@@ -1788,7 +1788,7 @@ async function setupGuest() {
 	const ver = await sh(
 		"mkdir -p ~/.config/kelir && { [ -f ~/.config/kelir/config.toml ] || cat > ~/.config/kelir/config.toml <<'EOF'\n" +
 			CONFIG_TOML +
-			"EOF\n}; P=~/.config/kelir/prompt.md; grep -q 'bayang-prompt 2' $P 2>/dev/null || { [ -f $P ] && cp $P $P.bak; cp /etc/skel/.config/kelir/prompt.md $P 2>/dev/null; }; kelir --version",
+			"EOF\n}; P=~/.config/kelir/prompt.md; grep -q 'bayang-prompt 3' $P 2>/dev/null || { [ -f $P ] && cp $P $P.bak; cp /etc/skel/.config/kelir/prompt.md $P 2>/dev/null; }; kelir --version",
 	);
 	if (ver.code !== 0) throw new Error("kelir is not in the image: " + ver.out);
 	const kelirVer = ver.out.split("\n").pop().trim();

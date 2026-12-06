@@ -172,7 +172,7 @@ The agent's base prompt is `~/.config/kelir/prompt.md` in the guest: kelir's own
 contents. Everything else lives in `image/docs/*.md`, baked to
 `/usr/share/bayang/docs/` (read-only, always current with the image) for the agent to
 read when a task needs it: machine, python, network, machines, storage, environment,
-models, source. Add a topic = add a file and a TOC line in `bake.sh`.
+models, apps, source. Add a topic = add a file and a TOC line in `bake.sh`.
 
 - The block carries a marker (`bayang-prompt N`). `setupGuest` replaces a disk's prompt
   that lacks the current N with the baked one (old file kept as `prompt.md.bak`); bump N
@@ -245,9 +245,16 @@ and interval with `bayang.onCleanup`, and remember each call is a **fresh shell*
 `export`, no background state; put multi-line work in a file next to `index.html` and run it.
 
 Tests: `test/apps.mjs` (view, offline), `test/apps-bridge.mjs` (bridge + failure modes, offline),
-`test/apps-dogfood.mjs` (the three dogfood apps in the real guest). `test/apps-mock.mjs` is the
-guest stub, `test/apps-dogfood-apps.mjs` holds the three apps' HTML so the offline and real-guest
-drivers seed byte-identical files.
+`test/apps-dogfood.mjs` (the three dogfood apps in the real guest), `test/apps-prompt.mjs` (the
+prompt marker in a real guest, no turn) and `test/apps-author.mjs` (a real turn: kelir is asked for
+an app and what it wrote is opened and checked). `test/apps-mock.mjs` is the guest stub,
+`test/apps-dogfood-apps.mjs` holds the three apps' HTML so the offline and real-guest drivers seed
+byte-identical files.
+
+The agent learns the convention from the image, not from this file: `image/docs/apps.md` is the
+how-to (baked to `/usr/share/bayang/docs/`) and the prompt block names it in its TOC. Change the
+bridge API and that doc has to change with it — `test/apps-author.mjs` is what fails when the two
+drift.
 
 ## Serve
 
@@ -298,6 +305,8 @@ APP_URL=… node test/e2e-sidebar.mjs   # desktop persistent sidebar (collapse/p
 APP_URL=… node test/apps.mjs          # offline: Apps view — list/open/teardown, a turn finishing while open, rescan, 320/390/412 px
 APP_URL=… node test/apps-bridge.mjs   # offline: window.bayang round-trips, onCleanup, timeout/over-cap, path guard
 APP_URL=… node test/apps-dogfood.mjs  # real guest: system-info, file-browser, python-data apps end to end
+APP_URL=… node test/apps-prompt.mjs   # real guest: the prompt marker upgrades an old disk, keeps a customised one
+APP_URL=… node test/apps-author.mjs   # real turn: ask kelir for an app, then open what it wrote
 ```
 
 `test/mock-turn.mjs` is the shared stub those offline drivers use: it replaces
@@ -330,10 +339,10 @@ image/                 Dockerfile + bake.sh + prompt.md + docs/: the guest image
 scripts/build-image.mjs  the image bake (slow, Docker) → vendor/image.erofs
 scripts/vendor.mjs       copies the runtime assets into dist/ after a Vite build
 scripts/deploy.mjs       rsync dist/ (+ .br/.gz sidecars) to gatotkaca
-tests/smoke.spec.ts      the Playwright suite CI can run: no key, no model turn
 src/apps/model.ts        an app's scan/parse/validate: AppInfo, SCAN_CMD, parseScan, sanitizeManifest
 src/apps/loader.ts       app HTML → DOM: planApp (what goes where), mountApp, tagged teardown
 src/apps/bridge.ts       window.bayang: run/exec/read/write/list over one kernel.exec each
+tests/smoke.spec.ts      the Playwright suite CI can run: no key, no model turn
 test/                    the by-hand drivers, and mock-turn.mjs (the offline turn stub)
 test/oauth-mock.mjs      a stand-in openrouter.ai that serves dist/ and checks PKCE for real
 ```

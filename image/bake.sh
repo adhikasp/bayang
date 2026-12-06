@@ -66,7 +66,7 @@ mkdir -p "$R/etc/skel/.config/kelir"
 	cat /in/prompt.md 2>/dev/null || :
 	cat <<'PROMPT'
 
-## This machine <!-- bayang-prompt 2 -->
+## This machine <!-- bayang-prompt 3 -->
 
 - You are kelir in a **browser tab**, inside the bayang app: a small Alpine Linux on
   WebAssembly (aarch64), user `user` (not root), cwd under `/home/user`. The page runs
@@ -76,11 +76,15 @@ mkdir -p "$R/etc/skel/.config/kelir"
 - Default network: only the OpenRouter API. Any other host fails with "could not resolve
   host": name that and ask for a Wisp URL in Settings → Network instead of retrying.
 - `/home/user` is the persistent disk; the rest of the image is read-only.
+- `~/apps/<slug>/index.html` is an **app**: a page the user runs from the Apps button, and
+  it calls this guest through `window.bayang` (`run`, `exec`, `read`, `write`, `list`).
+  Asked for one, write that single file and read `apps.md` first — the conventions there
+  (scoped CSS, `onCleanup`, a fresh shell per call) are what makes it work.
 - Details, read only when the task needs them (`/usr/share/bayang/docs/`):
   `machine.md` guest and limits · `python.md` pip, wheels · `network.md` modes, how to
   tell · `machines.md` machines and chats · `storage.md` disk, uploads, export ·
   `environment.md` Settings → Environment variables · `models.md` providers, on-device
-  limits · `source.md` bayang's repo.
+  limits · `apps.md` writing an app · `source.md` bayang's repo.
 PROMPT
 } >"$R/etc/skel/.config/kelir/prompt.md"
 mkdir -p "$R/home/user/.config/kelir"
