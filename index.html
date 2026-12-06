@@ -69,6 +69,8 @@
 <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol>
 <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
 <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v4"/><path d="M8 22h8"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></symbol>
+<symbol id="i-ext" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M9 7h8v8"/></symbol>
 </svg>
 <header>
 	<button id="menu-btn" class="icon-btn" type="button" title="Conversations" aria-label="Conversations" aria-expanded="false" aria-controls="drawer"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
@@ -147,6 +149,7 @@
 				<button type="button" role="tab" data-tab="network" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Network</span></button>
 				<button type="button" role="tab" data-tab="machine" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>Machine</span></button>
 				<button type="button" role="tab" data-tab="env" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-term"/></svg><span class="t-full">Environment</span><span class="t-short">Env</span></button>
+				<button type="button" role="tab" data-tab="about" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>About</span></button>
 			</nav>
 		</div>
 		<div class="set-body">
@@ -289,6 +292,37 @@
 					</div>
 					<p class="err hidden" id="env-err"></p>
 					<p class="field-note"><small>Takes effect on the next message: the agent's shell reads it at every turn, so no restart is needed. <b>These are not secrets stored securely</b> — anything on this page's origin can read them, and the agent can <code>echo</code> them, so use a token scoped to what the agent should do. Export home does not include them.</small></p>
+				</div>
+			</div>
+			<div class="set-panel hidden" id="panel-about" data-panel="about" role="tabpanel">
+				<h3>About bayang</h3><p class="set-lead">A discardable agent runtime in your browser: a real Linux machine and the kelir agent inside it, in this tab, with no server.</p>
+				<div class="field about-body">
+					<span class="lbl">What this is</span>
+					<p>Open this page and bayang downloads a 28.8&nbsp;MB Linux root filesystem and boots it with unkernel, a WebAssembly kernel. Inside that ARM64 Alpine guest — bash, git, curl, Python&nbsp;3.14 and kelir — every message spawns <code>kelir run --json</code>; the agent plans, runs shell commands and edits files, and streams its events back to this chat.</p>
+					<p>The guest disk lives in this browser (IndexedDB in Direct mode, OPFS with a Wisp), so a machine survives reloads — and stays discardable: each named machine under <b>Machine</b> has its own disk, RAM, CPUs, model and network, and can be reset or deleted when an agent has made a mess of it.</p>
+					<p>There is no bayang server to trust or pay for. This page is static files; your key and sign-ins are kept in this browser and sent only to the provider you chose — OpenRouter, OpenCode Go through your Wisp, or LFM3-1.7B running on-device in this tab.</p>
+				</div>
+				<div class="field">
+					<span class="lbl">The projects</span>
+					<ul class="about-links">
+						<li><a href="https://github.com/adhikasp/bayang" target="_blank" rel="noreferrer">
+							<span class="t">bayang <svg class="icon" aria-hidden="true"><use href="#i-ext"/></svg></span>
+							<span class="d">This page: kelir with its own sandboxed Linux machine inside a browser tab. The whole app is static files — <code>npm run build</code> produces <code>dist/</code>, which any static host can serve.</span>
+							<span class="u">github.com/adhikasp/bayang</span></a></li>
+						<li><a href="https://github.com/adhikasp/kelir" target="_blank" rel="noreferrer">
+							<span class="t">kelir <svg class="icon" aria-hidden="true"><use href="#i-ext"/></svg></span>
+							<span class="d">The agent that runs in the guest: a thin, steerable coding-agent harness in one Rust binary — three tools (<code>bash</code>, <code>edit</code>, <code>compact</code>) and a ~1&nbsp;KB prompt made of plain text you can rewrite. It bets models get better faster than harnesses do.</span>
+							<span class="u">github.com/adhikasp/kelir</span></a></li>
+					</ul>
+				</div>
+				<div class="field">
+					<span class="lbl">Read more</span>
+					<ul class="about-links">
+						<li><a href="https://adhikasp.id/posts/bayang-discardable-agent-runtime-in-your-browser/" target="_blank" rel="noreferrer">
+							<span class="t">Bayang: a discardable agent runtime in your browser <svg class="icon" aria-hidden="true"><use href="#i-ext"/></svg></span>
+							<span class="d">Why put the whole machine in a tab instead of risking your laptop or spinning up a container — how the guest, the three ways to reach a model and the browser storage fit together, and where wasm Linux runs out of road: local Wisp needs Chromium, an on-device first prefill is slow, and memory is bounded by the tab. By Adhika Setya Pramudita · 6&nbsp;Dec&nbsp;2026 · 5&nbsp;min read.</span>
+							<span class="u">adhikasp.id/posts/bayang-discardable-agent-runtime-in-your-browser/</span></a></li>
+					</ul>
 				</div>
 			</div>
 		</div>
