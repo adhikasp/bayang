@@ -3745,7 +3745,7 @@ body.view-apps .pane > footer {
 }
 .cm-log {
 	padding: 14px 14px 20px;
-	min-height: 330px;
+	min-height: 490px;
 	gap: 10px;
 }
 .cm-log .msg.agent {
@@ -3766,6 +3766,36 @@ body.view-apps .pane > footer {
 .cm-log .call pre.output {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+}
+.cm-app {
+	padding: 10px 12px 6px;
+}
+.cm-app p {
+	margin: 0 0 8px;
+	display: grid;
+	grid-template-columns: 84px 1fr 18px;
+	gap: 8px;
+	align-items: center;
+	font-size: 12px;
+}
+.cm-app span {
+	color: var(--text-2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.cm-app p:last-child {
+	margin-bottom: 4px;
+}
+.cm-app u {
+	height: 10px;
+	border-radius: 5px;
+	background: var(--accent);
+}
+.cm-app b {
+	font: 600 11px var(--mono);
+	color: var(--dim);
+	text-align: right;
 }
 .cm-box {
 	margin: 0 14px 14px;

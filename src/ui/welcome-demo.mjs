@@ -7,8 +7,17 @@ const STEPS = [
 	{ call: "pip install --user requests" },
 	{ call: "python3 hn.py" },
 	{ call: "write ~/apps/hn-domains/index.html" },
-	{ say: "Saved the app. Open it from Apps." },
+	{ say: "Saved the app. It runs right here in the chat.", app: true },
 ];
+const BARS = [
+	["github.com", 92, 9],
+	["arxiv.org", 62, 6],
+	["nytimes.com", 42, 4],
+	["youtu.be", 26, 3],
+];
+const APP =
+	`<div class="md-app"><div class="md-app-frame"><div class="md-app-head"><span class="md-app-name">Hacker News, by site</span><span class="md-app-slug">hn-domains</span><span class="md-app-open">Open</span></div>` +
+	`<div class="cm-app">${BARS.map(([n, w, c]) => `<p><span>${n}</span><u style="width:${w}%"></u><b>${c}</b></p>`).join("")}</div></div></div>`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ICON = (name, cls) => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
@@ -27,7 +36,7 @@ export function startWelcomeDemo(root) {
 		return d;
 	};
 	const user = () => add(`<div class="body"></div>`, "msg user");
-	const agent = (text) => add(`<div class="who">bayang</div><div class="body"><p></p></div>`, "msg agent");
+	const agent = () => add(`<div class="who">bayang</div><div class="body"><p></p></div>`, "msg agent");
 	const call = (title) => {
 		const el = add(
 			`<div class="head"><span class="ico">${ICON("check", "ok")}${ICON("x", "bad")}</span><span class="title"></span><span class="state"></span></div>` +
@@ -59,7 +68,9 @@ export function startWelcomeDemo(root) {
 			for (const step of STEPS) {
 				if (!alive) return;
 				if (step.say !== undefined) {
-					agent().querySelector("p").textContent = step.say;
+					const a = agent();
+					a.querySelector("p").textContent = step.say;
+					if (step.app) a.querySelector(".body").insertAdjacentHTML("beforeend", APP);
 					await sleep(reduced ? 0 : 500);
 					continue;
 				}
