@@ -766,10 +766,18 @@ main {
 .call.running .state::after {
 	content: "…";
 }
-.call.failed .state {
-	color: var(--err);
-	border-color: color-mix(in srgb, var(--err) 35%, transparent);
-	background: var(--err-soft);
+/* Settled calls carry their outcome in the icon colour (green check / red x),
+   so the pill text (ok / exit N) is screen-reader-only once running ends. */
+.call:not(.running) .state {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+	padding: 0;
+	border: 0;
+	background: none;
 }
 .call .chev {
 	width: 16px;

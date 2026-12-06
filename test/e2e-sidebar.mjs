@@ -170,6 +170,32 @@ const bAfter = await rowByText("Task B");
 check("opening B clears done-unread", !!bAfter && !bAfter.cls.includes("attn"), JSON.stringify(bAfter));
 check("sidebar STILL open after picking B", Math.abs((await drawerW()) - 280) < 2, `w=${await drawerW()}`);
 
+// --- a spilled (>10 KB) payload resolves from the guest blob, not "[object Object]"
+await page.evaluate(async () => {
+	const k = window.__kelir.kernel;
+	const id = window.__kelir.convos.active;
+	const txt = "BLOB-MARKER-9823 the full spilled answer, resolved from the guest blob file.";
+	const cmd = [
+		'mkdir -p "$HOME/.local/state/kelir/sessions/sess-blob/blobs" "$HOME/.local/state/kelir/names"',
+		'printf %s "$BAYANG_TXT" > "$HOME/.local/state/kelir/sessions/sess-blob/blobs/999-text"',
+		"printf '{\"session\":\"sess-blob\"}' > \"$HOME/.local/state/kelir/names/$BAYANG_CONVO\"",
+	].join("; ");
+	const r = await k.exec("sh", ["-lc", cmd], { env: { BAYANG_TXT: txt, BAYANG_CONVO: id } });
+	if (r.exitCode !== 0) throw new Error("blob seed failed: " + r.exitCode + " " + (r.stderr || ""));
+});
+await send("blob please");
+await page.waitForFunction(() => window.__fake.procs.length === 3, { timeout: 15000 });
+const blobRef = (path) => ({ spilled: true, path, bytes: 81, preview: "BLOB-MARKER-9823 preview only" });
+await emit(2, { type: "session_started", provider: "openrouter", model: "stealth/tinsel-alpha" });
+await emit(2, { type: "assistant", text: blobRef("blobs/999-text") });
+await page.waitForFunction(() => document.querySelector("#log").innerText.includes("resolved from the guest blob"), null, { timeout: 15000 });
+check("spilled text resolved in full", (await log()).includes("BLOB-MARKER-9823") && !(await log()).includes("[object Object]") && !(await log()).includes("preview only"));
+await emit(2, { type: "turn_ended", outcome: "done", final_text: blobRef("blobs/999-text") });
+await finish(2);
+await page.waitForFunction(() => window.__kelir.turns().length === 0, { timeout: 5000 });
+await page.waitForTimeout(300);
+check("spilled final_text dedupes against its step", ((await log()).match(/BLOB-MARKER-9823/g) || []).length === 1, `n=${((await log()).match(/BLOB-MARKER-9823/g) || []).length}`);
+
 // --- Settings is a full page: sidebar hides there, returns on back ----------
 await page.click("#settings-btn");
 await page.waitForTimeout(400);
