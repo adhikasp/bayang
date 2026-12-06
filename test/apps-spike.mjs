@@ -16,26 +16,9 @@ import { chromium } from "playwright-core";
 const URL = process.env.APP_URL || "http://127.0.0.1:8791/";
 const EXE = process.env.CHROME_PATH || chromium.executablePath();
 
-// The scan command under test — the one src/apps/model.ts parses and
-// src/app.mjs runs. Two passes: dirs with an index.html, then loose files.
-export const SCAN_CMD = [
-	'd=$BAYANG_APPS',
-	'[ -d "$d" ] || exit 0',
-	'for e in "$d"/* "$d"/.[!.]*; do',
-	'  [ -e "$e" ] || [ -L "$e" ] || continue',
-	'  i=$e/index.html',
-	'  { [ -f "$i" ] || [ -L "$i" ]; } || continue',
-	'  n=${e##*/}',
-	'  s=0; [ -f "$i" ] && s=$(wc -c < "$i" 2>/dev/null | tr -d \' \')',
-	'  m=$(date -r "$i" +%s 2>/dev/null || echo 0)',
-	'  printf \'a\\t%s\\t%s\\t%s\\n\' "$n" "${s:-0}" "${m:-0}"',
-	'done',
-	'for e in "$d"/* "$d"/.[!.]*; do',
-	'  [ -e "$e" ] && [ ! -d "$e" ] || continue',
-	'  printf \'x\\t%s\\n\' "${e##*/}"',
-	'done',
-	'exit 0',
-].join("\n");
+// The scan command under test is the one the page runs: src/apps/model.ts.
+// Kept in one place so a change to the format cannot drift from the parser.
+const { SCAN_CMD } = await import("../src/apps/model.ts");
 
 const browser = await chromium.launch({ executablePath: EXE, headless: true, args: ["--no-sandbox"] });
 const results = { exec: {}, loader: {} };
@@ -99,10 +82,14 @@ if (!key) {
 		last = performance.now();
 		on = true;
 		requestAnimationFrame(tick);
-		const burn = k.exec("sh", ["-lc", "python3 -c \"import hashlib,time;t=time.time();h=hashlib.sha256();x=b'a'*1000000\nwhile time.time()-t<20: h.update(x)\""], {
-			env: { HOME: "/home/user" },
-			timeout: 60000,
-		});
+		const burn = k.exec(
+			"sh",
+			["-lc", "python3 -c \"import hashlib,time;t=time.time();h=hashlib.sha256();x=b'a'*1000000\nwhile time.time()-t<20: h.update(x)\""],
+			{
+				env: { HOME: "/home/user" },
+				timeout: 60000,
+			},
+		);
 		await new Promise((s) => setTimeout(s, 700));
 		r.echoUnderLoad = await bench(20);
 		r.python3UnderLoad = await bench(3, "python3 -c 'print(1)'");
@@ -161,8 +148,9 @@ if (!key) {
 
 		// the scan command, on a directory with awkward names
 		await exec('rm -rf "$HOME"/apps; mkdir -p "$HOME"/apps');
-		for (const n of ["demo", "with space", ".hidden", "UPPER", "9lives", "-dash"]) await exec(`mkdir -p "$HOME/apps/${n}"; printf '<h1>${n}</h1>' > "$HOME/apps/${n}/index.html"`);
-		await exec("mkdir -p \"$HOME\"/apps/emptydir \"$HOME\"/apps/noindex; printf x > \"$HOME\"/apps/noindex/other.txt; ln -s /etc/hostname \"$HOME\"/apps/loose-file");
+		for (const n of ["demo", "with space", ".hidden", "UPPER", "9lives", "-dash"])
+			await exec(`mkdir -p "$HOME/apps/${n}"; printf '<h1>${n}</h1>' > "$HOME/apps/${n}/index.html"`);
+		await exec('mkdir -p "$HOME"/apps/emptydir "$HOME"/apps/noindex; printf x > "$HOME"/apps/noindex/other.txt; ln -s /etc/hostname "$HOME"/apps/loose-file');
 		const s0 = performance.now();
 		const scan = await exec(SCAN_CMD, { env: { BAYANG_APPS: "/home/user/apps" } });
 		r.scan = { ms: Math.round(performance.now() - s0), exitCode: scan.exitCode, stderr: scan.stderr.trim(), out: scan.stdout };
@@ -178,7 +166,10 @@ if (!key) {
 		await page.evaluate(([k]) => localStorage.setItem("bayang.settings", JSON.stringify({ key: k, net: "fetch", model: "stealth/tinsel-alpha" })), [key]);
 		await page.reload({ waitUntil: "domcontentloaded" });
 		await page.waitForFunction(() => !!window.__kelir?.kernel, { timeout: 240000 });
-		await page.fill("#prompt", "With bash, run `python3 -c \"import hashlib,time;t=time.time();h=hashlib.sha256();x=b'a'*1000000\\nwhile time.time()-t<15: h.update(x)\\nprint(h.hexdigest()[:8])\"` and report only the hash it prints.");
+		await page.fill(
+			"#prompt",
+			"With bash, run `python3 -c \"import hashlib,time;t=time.time();h=hashlib.sha256();x=b'a'*1000000\\nwhile time.time()-t<15: h.update(x)\\nprint(h.hexdigest()[:8])\"` and report only the hash it prints.",
+		);
 		await page.click("#send");
 		const started = await page
 			.waitForFunction(() => window.__kelir.busy === true, { timeout: 30000 })
@@ -301,7 +292,10 @@ pass(results.exec.overCap.threw && results.exec.overCap.code === "ENOBUFS", "ove
 pass(results.exec.cwd === "/home/user/apps/spike-cwd|none", "cwd honoured, env is only HOME");
 pass(results.exec.nonZero.exitCode === 7 && results.exec.nonZero.out === "out" && results.exec.nonZero.err === "err", "non-zero exit resolves");
 pass(results.exec.write1MiB.bytes === String(1 << 20), "1 MiB stdin write lands");
-pass(results.exec.scan.exitCode === 0 && results.exec.scan.out.includes("with space\t") && results.exec.scan.out.includes("a\t.hidden\t"), "scan finds spaced and dot names");
+pass(
+	results.exec.scan.exitCode === 0 && results.exec.scan.out.includes("with space\t") && results.exec.scan.out.includes("a\t.hidden\t"),
+	"scan finds spaced and dot names",
+);
 pass(results.exec.scan.out.includes("x\tloose-file"), "scan reports loose files");
 pass(!results.exec.scan.out.includes("noindex"), "scan skips a dir without index.html");
 pass(results.exec.scanNoDir === 0, "scan of a missing dir is exit 0");

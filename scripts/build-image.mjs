@@ -57,7 +57,14 @@ if (process.env.KELIR_BIN) {
 if (!fs.existsSync(kelir)) throw new Error("vendor/kelir is missing: set KELIR_BIN=/path/to/static-aarch64-kelir (README: Getting a kelir binary)");
 
 // ---- bake -----------------------------------------------------------------
-const inputs = [stock, kelir, path.join(ROOT, "image/Dockerfile"), path.join(ROOT, "image/bake.sh"), path.join(ROOT, "image/prompt.md"), ...fs.readdirSync(path.join(ROOT, "image/docs")).map((n) => path.join(ROOT, "image/docs", n))];
+const inputs = [
+	stock,
+	kelir,
+	path.join(ROOT, "image/Dockerfile"),
+	path.join(ROOT, "image/bake.sh"),
+	path.join(ROOT, "image/prompt.md"),
+	...fs.readdirSync(path.join(ROOT, "image/docs")).map((n) => path.join(ROOT, "image/docs", n)),
+];
 const stamp = path.join(VENDOR, "image.packages");
 const samePackages = fs.existsSync(stamp) && fs.readFileSync(stamp, "utf8") === PACKAGES;
 if (!process.env.FORCE && samePackages && mtime(OUT) > Math.max(...inputs.map(mtime))) {
