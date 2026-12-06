@@ -521,6 +521,47 @@ main {
 	border-left: 3px solid var(--accent-line);
 	color: var(--text-2);
 }
+/* Markdown images: a hotlinked or guest-local picture, captioned with its
+   source so a blocked load still says what it was. The picture itself is
+   capped to the column (it may be a full screenshot); the caption wraps. */
+.msg .body .md-img {
+	margin: 0.85em 0;
+	max-width: 100%;
+}
+.msg .body .md-img img {
+	display: block;
+	max-width: 100%;
+	max-height: 560px;
+	width: auto;
+	height: auto;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+}
+.msg .body .md-img a img:hover {
+	border-color: var(--accent-line);
+}
+.msg .body .md-img figcaption {
+	margin-top: 6px;
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--dim);
+	overflow-wrap: anywhere;
+}
+/* A local image has no src until the guest loader answers: hide the empty
+   frame but keep the caption (the path). A failed load says so. */
+.msg .body .md-img.is-local img:not([src]) {
+	display: none;
+}
+.msg .body .md-img.is-broken img {
+	max-height: 0;
+	border: 0;
+	background: transparent;
+}
+.msg .body .md-img.is-broken figcaption::after {
+	content: " — could not load";
+	color: var(--err);
+}
 .msg .body hr {
 	border: 0;
 	border-top: 1px solid var(--line);

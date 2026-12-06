@@ -41,6 +41,13 @@ const payloads = [
 	"<math><mtext><table><mglyph><style><img src=x onerror=__pwned()>",
 	'```html\n<img src=x onerror="__pwned()">\n```',
 	"**bold** <img src=x onerror=__pwned()>",
+	// Markdown images now render, so the URL policy around them is attack
+	// surface too: no handler may ride the alt/title, and no scheme but
+	// http(s)/data:image/guest-path may reach an <img src>.
+	"![x](javascript:__pwned())",
+	'![x" onerror="__pwned()](https://example.com/x.png)',
+	"![x](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)",
+	"![x](file:///etc/passwd.png)",
 ];
 for (const p of payloads) {
 	await page.evaluate((text) => window.__kelirUi.addMessage("agent", text), p);
@@ -55,6 +62,9 @@ const result = await page.evaluate(() => {
 		svgs: log.querySelectorAll("svg:not([aria-hidden])").length,
 		iframes: log.querySelectorAll("iframe").length,
 		badHrefs: [...log.querySelectorAll("a")].filter((a) => /^javascript:/i.test(a.getAttribute("href") || "")).length,
+		badImgs: [...log.querySelectorAll("img")].filter((i) =>
+			/^(javascript|vbscript|data:text)/i.test((i.getAttribute("src") || "").trim()) && !i.closest("figure.md-img"),
+		).length,
 		inlineHandlers: [...log.querySelectorAll("*")].filter((el) => [...el.attributes].some((a) => /^on/i.test(a.name))).length,
 		text: log.innerText.slice(0, 400),
 	};
@@ -68,6 +78,7 @@ const ok =
 	result.scripts === 0 &&
 	result.iframes === 0 &&
 	result.badHrefs === 0 &&
+	result.badImgs === 0 &&
 	result.inlineHandlers === 0 &&
 	!pwned;
 // The code block's literal text must still be visible to the reader.
