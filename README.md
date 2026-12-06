@@ -144,6 +144,23 @@ single click, a labelled and capped key, and an expiry that a hand-pasted key
 usually lacks. Anything on the origin can read it, so do not host this page beside
 untrusted apps.
 
+## Environment variables (Settings → Environment)
+
+A machine can carry variables of its own for the agent's shell — an API token,
+`GIT_AUTHOR_NAME`, a proxy URL. They are handed to the `kelir run` spawn inside
+the guest, so the agent's own `bash` calls read them, and they apply from the
+**next message** with no restart. Each machine has its own list
+(`bayang.env.<machineId>`); a new machine starts empty and Export home does not
+carry them.
+
+Refused rather than silently ignored: a name that is not a POSIX identifier, the
+variables the page sets itself (`HOME`, `PATH`, `PWD`, `SHELL`, `TERM`, `USER`,
+`LOGNAME`, `OPENROUTER_API_KEY`), and kelir's own `KELIR_*` — those decide how
+the guest talks to the provider, so a person's copy would be overwritten anyway.
+
+They are a browser setting, not a sandbox: the value is in `localStorage` and the
+agent can `echo` it, so give the agent a token scoped to what it should do.
+
 ## Serve
 
 ```bash
@@ -212,6 +229,7 @@ APP_URL=… node test/xss.mjs            # model output cannot execute markup (f
 APP_URL=… node test/pin-check.mjs      # offline: which session/provider/argv a turn asks for
 APP_URL=… node test/pin-e2e.mjs        # offline: a chat pinned to another provider is not resumed
 APP_URL=… node test/pin-two.mjs        # offline: the second turn resumes the same session in place
+APP_URL=… node test/env-vars.mjs       # offline: Settings → Environment rows reach the spawn, per machine
 APP_URL=… node test/live-shots.mjs     # mid-turn and end-of-turn screenshots from a real turn
 APP_URL=… node test/shots.mjs <label>  # design review: boot, empty, chat, settings × desktop/mobile
 ```
@@ -233,6 +251,7 @@ src/chat/events.ts     kelir's NDJSON → actions (the pure reducer; a replay an
 src/chat/markdown.ts   marked + DOMPurify + speed-highlight: model text → safe DOM
 src/chat/convos.ts     the chat drawer: ids, order, per-machine storage
 src/machines/model.ts  machine records and the migration from the pre-machines layout
+src/machines/env.ts    per-machine environment variables: names checked, list sanitized
 src/kernel/vm.ts       loads the unkernel SDK from dist/vm at runtime
 src/net-fetch.mjs      the fetch()-based NetBackend
 src/local-llm.mjs      wllama in the tab, served to the guest at http://local.llm/v1

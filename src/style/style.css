@@ -1327,6 +1327,18 @@ body.view-settings > footer {
 	height: 18px;
 	flex: 0 0 auto;
 }
+/* Four categories do not fit a phone's width with a long name: say "Env". */
+.set-nav .t-short {
+	display: none;
+}
+@media (max-width: 760px) {
+	.set-nav .t-full {
+		display: none;
+	}
+	.set-nav .t-short {
+		display: inline;
+	}
+}
 .set-body {
 	flex: 1 1 auto;
 	min-height: 0;
@@ -1375,16 +1387,23 @@ body.view-settings > footer {
 	}
 	.set-nav {
 		flex-direction: row;
-		gap: 6px;
+		gap: 4px;
 		padding: 4px 0 12px;
 		border-bottom: 1px solid var(--line);
 		margin-bottom: 18px;
 	}
 	.set-nav button {
 		flex: 1 1 0;
+		min-width: 0;
 		justify-content: center;
-		padding: 0 8px;
+		gap: 7px;
+		padding: 0 6px;
 		height: 40px;
+		white-space: nowrap;
+	}
+	.set-nav .icon {
+		width: 16px;
+		height: 16px;
 	}
 	.set-body {
 		padding-top: 0;
@@ -2016,6 +2035,65 @@ body.busy .box {
 }
 #machine-new {
 	margin-top: 10px;
+}
+/* ---------- environment variables (Settings → Environment) ---------- */
+.env-list {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin-bottom: 14px;
+}
+.env-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+	gap: 8px;
+	align-items: start;
+}
+.env-row input.env-name {
+	height: 46px;
+	padding: 0 14px;
+	background: var(--code-bg);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-md);
+	font: 13px var(--mono);
+	color: var(--text);
+	outline: none;
+	min-width: 0;
+}
+.env-row input.env-name:focus {
+	border-color: var(--accent-line);
+	box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.env-row.bad input.env-name {
+	border-color: var(--danger, #e05252);
+}
+.env-row .key-row input {
+	padding-right: 46px;
+	font-size: 13px;
+}
+.env-row .btn.small {
+	height: 46px;
+}
+.env-add {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.env-add .lbl {
+	margin-top: 6px;
+}
+.env-add .btn {
+	align-self: flex-start;
+	margin-top: 8px;
+}
+@media (max-width: 560px) {
+	.env-row {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+	.env-row .key-row {
+		grid-column: 1 / -1;
+		order: 3;
+	}
 }
 #picker {
 	position: fixed;

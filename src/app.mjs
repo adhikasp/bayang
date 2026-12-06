@@ -17,6 +17,7 @@ async function vmReady() {
 	({ createKernel, NetStack, resetDataDisk } = await loadVm());
 }
 import { fetchBackend } from "./net-fetch.mjs";
+import { ENV_MAX, envKeyFor, envMap, loadEnv, nameProblem, saveEnv } from "./machines/env.ts";
 
 const $ = (id) => document.getElementById(id);
 const logEl = $("log");
@@ -837,6 +838,7 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	$("set-wisp").disabled = s.net !== "custom";
 	paintWispHelp();
 	paintMachines();
+	paintEnv();
 	paintStorage();
 	// A required first run and the local-network grant are both a dead end only
 	// through the button: no Cancel, no disk reset, no Escape (see below).
@@ -852,7 +854,7 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	$("set-save").textContent = localNetwork ? "Allow &amp; start" : required ? "Start" : "Save & restart";
 	settingsEl.dataset.required = required ? "1" : "";
 	settingsEl.dataset.localNetwork = localNetwork ? "1" : "";
-	document.querySelector("#settings .err")?.remove();
+	document.querySelector("#set-form-err")?.remove();
 	settingsEl.setAttribute("open", "");
 	settingsEl.classList.remove("hidden");
 	document.body.classList.add("view-settings");
@@ -907,9 +909,10 @@ $("settings-form").addEventListener("submit", (e) => {
 					? "An https page can use a plain ws:// server only on this machine (127.0.0.1 or localhost); any other host needs wss://."
 					: "";
 	if (problem) {
-		document.querySelector("#settings .err")?.remove();
+		document.querySelector("#set-form-err")?.remove();
 		const p = document.createElement("p");
 		p.className = "err";
+		p.id = "set-form-err";
 		p.textContent = problem;
 		$("settings-form").querySelector(".actions").before(p);
 		showTab(/Wisp|ws:/.test(problem) ? "network" : "model");
@@ -1119,6 +1122,7 @@ async function deleteMachine(id) {
 		toast(`Could not delete the disk for “${m.name}” — it may be open in another tab`);
 		return false;
 	}
+	localStorage.removeItem(envKeyFor(id));
 	localStorage.removeItem(`bayang.convos.${id}`);
 	if (id === "default") localStorage.removeItem("bayang.convos");
 	localStorage.removeItem(lockKeyFor(id));
@@ -1243,6 +1247,166 @@ $("machine-new").addEventListener("click", () => {
 });
 $("machine-mem").innerHTML = machineOptions(2048, "mem");
 $("machine-cpus").innerHTML = machineOptions(1, "cpus");
+
+// ---- Settings → Environment ----------------------------------------------
+// Per-machine variables for the agent's shell. They live in
+// bayang.env.<machineId> (never in the machine record, never in the export),
+// and every turn hands them to the `kelir run` spawn, so a change applies to
+// the next message without a restart. Rows are saved as they are edited.
+let envRows = loadEnv(localStorage, activeMachineId);
+function envError(msg = "") {
+	const el = $("env-err");
+	el.textContent = msg;
+	el.classList.toggle("hidden", !msg);
+}
+function persistEnv() {
+	envRows = saveEnv(localStorage, activeMachineId, envRows);
+	paintEnv();
+}
+function envRow(r, i) {
+	const row = document.createElement("div");
+	row.className = "env-row";
+	row.dataset.i = String(i);
+	const name = document.createElement("input");
+	name.type = "text";
+	name.className = "env-name";
+	name.value = r.name;
+	name.spellcheck = false;
+	name.autocapitalize = "off";
+	name.autocomplete = "off";
+	name.setAttribute("aria-label", "Variable name");
+	const value = document.createElement("div");
+	value.className = "key-row";
+	const val = document.createElement("input");
+	val.type = "password";
+	val.className = "env-value";
+	val.value = r.value;
+	val.spellcheck = false;
+	val.autocapitalize = "off";
+	val.autocomplete = "off";
+	val.setAttribute("aria-label", `Value of ${r.name}`);
+	const eye = document.createElement("button");
+	eye.type = "button";
+	eye.className = "icon-btn env-eye";
+	eye.title = "Show or hide the value";
+	eye.setAttribute("aria-label", "Show or hide the value");
+	eye.innerHTML = icon("eye");
+	value.append(val, eye);
+	if (nameProblem(r.name)) row.classList.add("bad");
+	const del = document.createElement("button");
+	del.type = "button";
+	del.className = "btn small danger env-del";
+	del.textContent = "Remove";
+	del.title = `Remove ${r.name}`;
+	row.append(name, value, del);
+	return row;
+}
+function paintEnv() {
+	const list = $("env-list");
+	list.replaceChildren(...envRows.map((r, i) => envRow(r, i)));
+	$("env-empty").classList.toggle("hidden", envRows.length > 0);
+	$("env-add").disabled = envRows.length >= ENV_MAX;
+	$("env-name").disabled = envRows.length >= ENV_MAX;
+	$("env-value").disabled = envRows.length >= ENV_MAX;
+	const m = activeMachine();
+	$("env-machine-note").innerHTML = `<small>These belong to <b>${esc(m?.name || "this machine")}</b>. Switching machine shows that machine's list.</small>`;
+}
+$("env-list").addEventListener("input", (e) => {
+	const row = e.target.closest(".env-row");
+	if (!row) return;
+	const i = Number(row.dataset.i);
+	const r = envRows[i];
+	if (!r) return;
+	const name = row.querySelector(".env-name");
+	const val = row.querySelector(".env-value");
+	// Edit the draft only: an invalid name must not wipe the stored row, and a
+	// half-typed name ("GITH") would otherwise be saved and rejected silently.
+	if (name && name === e.target) r.name = name.value;
+	if (val && val === e.target) r.value = val.value;
+	row.classList.toggle("bad", !!nameProblem(r.name));
+});
+$("env-list").addEventListener("change", (e) => {
+	const row = e.target.closest(".env-row");
+	if (!row) return;
+	const i = Number(row.dataset.i);
+	const r = envRows[i];
+	if (!r) return;
+	const problem = nameProblem(r.name);
+	if (problem) {
+		envError(problem);
+		return;
+	}
+	envError("");
+	persistEnv();
+	toast(`${r.name.trim()} saved — applies to the next message`);
+});
+$("env-list").addEventListener("click", (e) => {
+	const row = e.target.closest(".env-row");
+	if (!row) return;
+	if (e.target.closest(".env-eye")) {
+		const val = row.querySelector(".env-value");
+		const show = val.type === "password";
+		val.type = show ? "text" : "password";
+		row.querySelector(".env-eye use").setAttribute("href", show ? "#i-eyeoff" : "#i-eye");
+		return;
+	}
+	if (!e.target.closest(".env-del")) return;
+	const i = Number(row.dataset.i);
+	const gone = envRows[i];
+	envRows = envRows.filter((_, x) => x !== i);
+	persistEnv();
+	if (gone) toast(`${gone.name} removed`);
+});
+function addEnvRow() {
+	const name = $("env-name").value.trim();
+	const value = $("env-value").value;
+	if (!name) {
+		envError("Give the variable a name.");
+		$("env-name").focus();
+		return;
+	}
+	const problem = nameProblem(name);
+	if (problem) {
+		envError(problem);
+		return;
+	}
+	if (envRows.some((r) => r.name === name)) {
+		envError(`${name} is already in the list: edit its value instead.`);
+		return;
+	}
+	if (envRows.length >= ENV_MAX) {
+		envError(`A machine can have at most ${ENV_MAX} variables.`);
+		return;
+	}
+	envError("");
+	envRows = [...envRows, { name, value }];
+	$("env-name").value = "";
+	$("env-value").value = "";
+	persistEnv();
+	toast(`${name} added — applies to the next message`);
+	$("env-name").focus();
+}
+$("env-add").addEventListener("click", addEnvRow);
+$("env-name").addEventListener("keydown", (e) => {
+	if (e.key === "Enter") {
+		e.preventDefault();
+		$("env-value").focus();
+	}
+});
+$("env-value").addEventListener("keydown", (e) => {
+	if (e.key === "Enter") {
+		e.preventDefault();
+		addEnvRow();
+	}
+});
+$("env-eye").addEventListener("click", () => {
+	const v = $("env-value");
+	const show = v.type === "password";
+	v.type = show ? "text" : "password";
+	$("env-eye").querySelector("use").setAttribute("href", show ? "#i-eyeoff" : "#i-eye");
+});
+/** The active machine's variables, read fresh: a turn must not use a stale list. */
+const activeEnv = () => envMap(loadEnv(localStorage, activeMachineId));
 
 let toastTimer = null;
 function toast(msg) {
@@ -1674,6 +1838,11 @@ async function runTurn(text) {
 					// Direct mode: plain HTTP to a routed host, replayed by the page's fetch().
 					...(cfg.net === "fetch" ? { KELIR_BASE_URL: FETCH_BASE_URL } : {}),
 				};
+	// The person's own variables (Settings → Environment) apply to the whole
+	// process, so both the agent and the bash calls it makes read them. They go
+	// last: a reserved name is refused when it is saved, so this cannot shadow
+	// the key or KELIR_BASE_URL above.
+	Object.assign(env, activeEnv());
 
 	// The spawn is the long part (a 56 s on-device prefill is normal): hold the
 	// screen awake from here until the finally below releases it.
@@ -2689,8 +2858,7 @@ async function boot(settings) {
 	const local = settings.provider === "local";
 	let localMod = null;
 	const go = settings.provider === "opencode-go";
-	cfg = { ...settings, defaultModel: settings.model || (go ? GO_DEFAULT_MODEL : DEFAULT_MODEL), models: [] };
-	const machine = activeMachine();
+	cfg = { ...settings, defaultModel: settings.model || (go ? GO_DEFAULT_MODEL : DEFAULT_MODEL), models: [] };	const machine = activeMachine();
 	if (machine) {
 		if (!(await acquireMachineLock(machine.id))) {
 			showPicker(`“${machine.name}” is in use in another tab. Open another machine or create a new one.`);
