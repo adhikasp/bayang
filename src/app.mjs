@@ -18,6 +18,9 @@ async function vmReady() {
 }
 import { fetchBackend } from "./net-fetch.mjs";
 import { ENV_MAX, envKeyFor, envMap, loadEnv, nameProblem, saveEnv } from "./machines/env.ts";
+import { APPS_DIR, APP_HTML_MAX, SCAN_CMD, agoText, appDir, appManifestPath, infoFromTitle, parseScan, sanitizeManifest, sizeText, titleOf, validSlug } from "./apps/model.ts";
+import { mountApp, planApp, removeAllApps } from "./apps/loader.ts";
+import { MAX_BUFFER_DEFAULT, createBridge } from "./apps/bridge.ts";
 
 const $ = (id) => document.getElementById(id);
 const logEl = $("log");
@@ -1785,7 +1788,7 @@ async function setupGuest() {
 	const ver = await sh(
 		"mkdir -p ~/.config/kelir && { [ -f ~/.config/kelir/config.toml ] || cat > ~/.config/kelir/config.toml <<'EOF'\n" +
 			CONFIG_TOML +
-			"EOF\n}; P=~/.config/kelir/prompt.md; grep -q 'bayang-prompt 2' $P 2>/dev/null || { [ -f $P ] && cp $P $P.bak; cp /etc/skel/.config/kelir/prompt.md $P 2>/dev/null; }; kelir --version",
+			"EOF\n}; P=~/.config/kelir/prompt.md; grep -q 'bayang-prompt 3' $P 2>/dev/null || { [ -f $P ] && cp $P $P.bak; cp /etc/skel/.config/kelir/prompt.md $P 2>/dev/null; }; kelir --version",
 	);
 	if (ver.code !== 0) throw new Error("kelir is not in the image: " + ver.out);
 	const kelirVer = ver.out.split("\n").pop().trim();
@@ -1805,6 +1808,266 @@ async function setupGuest() {
 		].join("");
 	} catch {}
 }
+
+// ---- apps: pages kelir wrote, loaded into this page ---------------------
+// An app is ~/apps/<slug>/index.html on the machine's disk: one file, all
+// inline. bayang scans for them when the view opens, reads the one that was
+// picked, and transplants it into #app-root (no iframe, no server). The bridge
+// that hands it `window.bayang` is installed by the open path too — before any
+// app script runs.
+const appsEl = $("apps");
+const appRootEl = $("app-root");
+const appsListEl = $("apps-list");
+const appsPaneEl = appsEl.querySelector(".apps-list-pane");
+const appViewEl = $("apps-view");
+const isAppsOpen = () => appsEl.classList.contains("open");
+let appsState = { apps: [], strays: [], busy: false, error: "" };
+// The app in #app-root: { slug, mounted, info } — one at a time, by design.
+let openAppState = null;
+
+/** Read a file from an app's directory, guarded inside the guest. */
+const LOAD_APP_FILE_CMD = ['f=$BAYANG_PATH', '[ -f "$f" ] || exit 3', 'sz=$(wc -c < "$f" | tr -d \' \')', '[ "$sz" -le "$BAYANG_MAX" ] || exit 4', 'cat "$f"'].join("; ");
+
+/**
+ * Text of one file in an app's dir. The size guard runs in the guest (3 =
+ * missing, 4 = over cap) as loadGuestImage does, so no bytes cross before the
+ * guest has said they are small enough. `optional` maps a missing file to null.
+ */
+async function readAppFile(slug, name, cap, { optional = false } = {}) {
+	const path = `${appDir(slug)}/${name}`;
+	const r = await kernel.exec("sh", ["-lc", LOAD_APP_FILE_CMD], {
+		env: { HOME: EMPTY, BAYANG_PATH: path, BAYANG_MAX: String(cap) },
+		timeout: 60000,
+		maxBuffer: cap + 65536,
+	});
+	if (r.exitCode === 3) {
+		if (optional) return null;
+		throw new Error(`${path} is gone`);
+	}
+	if (r.exitCode === 4) throw new Error(`${path} is over ${sizeText(cap)}`);
+	if (r.exitCode !== 0) throw new Error(`${path}: ${(r.stderr || "").trim() || `exit ${r.exitCode}`}`);
+	return typeof r.stdout === "string" ? r.stdout : new TextDecoder().decode(r.stdout ?? new Uint8Array());
+}
+
+/** The scan, plus each app's manifest and <title>, for a real name. */
+async function readApps() {
+	const scan = await kernel.exec("sh", ["-lc", SCAN_CMD], { env: { HOME: EMPTY, BAYANG_APPS: APPS_DIR }, timeout: 60000, maxBuffer: 1 << 20 });
+	const { apps, strays } = parseScan(scan.stdout);
+	const described = await Promise.all(
+		apps.map(async (a) => {
+			try {
+				const html = await readAppFile(a.slug, "index.html", APP_HTML_MAX);
+				const info = infoFromTitle(a.slug, titleOf(html), a.size, a.mtime);
+				const man = await readAppFile(a.slug, "manifest.json", 64 * 1024, { optional: true });
+				if (man) {
+					try {
+						Object.assign(info, sanitizeManifest(JSON.parse(man), a.slug, titleOf(html)));
+					} catch {
+						/* a broken manifest is not an error: the title already named it */
+					}
+				}
+				return info;
+			} catch {
+				return infoFromTitle(a.slug, "", a.size, a.mtime);
+			}
+		}),
+	);
+	return { apps: described, strays };
+}
+
+function appCard(info) {
+	const meta = [sizeText(info.size), agoText(info.mtime)].filter(Boolean).join(" · ");
+	return `<button type="button" class="app-card" role="listitem" data-slug="${esc(info.slug)}">
+		<span class="app-card-name">${esc(info.name)}</span>
+		<span class="app-card-desc">${esc(info.description || `~/apps/${info.slug}`)}</span>
+		<span class="app-card-meta">${esc(meta)}</span>
+	</button>`;
+}
+
+function paintApps() {
+	const { apps, strays, busy, error } = appsState;
+	appsListEl.innerHTML = apps.map(appCard).join("");
+	appsListEl.classList.toggle("hidden", apps.length === 0);
+	const straysEl = $("apps-strays");
+	straysEl.classList.toggle("hidden", strays.length === 0);
+	straysEl.innerHTML = strays.length
+		? `<p>Not an app — a file, not a folder with an <code>index.html</code>: ${strays.map((s) => `<code>${esc(s.name)}</code>`).join(", ")}</p>`
+		: "";
+	const errEl = $("apps-error");
+	errEl.textContent = error;
+	errEl.classList.toggle("hidden", !error);
+	$("apps-empty").classList.toggle("hidden", apps.length > 0 || busy || !!error);
+	$("apps-reload").disabled = busy;
+	$("apps-sub").textContent = error
+		? "This machine's ~/apps could not be read"
+		: apps.length === 1
+			? "1 app on this machine"
+			: apps.length > 1
+				? `${apps.length} apps on this machine`
+				: "Pages kelir wrote for this machine";
+}
+
+/** Rescan and repaint: on open, on Refresh, and on Back from an app. */
+async function refreshApps() {
+	if (!booted || !kernel) return;
+	appsState = { ...appsState, busy: true, error: "" };
+	paintApps();
+	try {
+		const { apps, strays } = await readApps();
+		appsState = { apps, strays, busy: false, error: "" };
+	} catch (e) {
+		appsState = { ...appsState, busy: false, error: "Could not read ~/apps: " + (e.message || e) };
+	}
+	paintApps();
+}
+
+function openApps() {
+	if (!booted) return;
+	if (isSettingsOpen()) closeSettings();
+	if (!isDesktop()) setDrawer(false);
+	showAppsList();
+	document.body.classList.add("view-apps");
+	appsEl.classList.add("open");
+	appsEl.classList.remove("hidden");
+	$("apps-btn").setAttribute("aria-expanded", "true");
+	refreshApps();
+}
+
+function closeApps() {
+	closeApp();
+	appsEl.classList.remove("open");
+	appsEl.classList.add("hidden");
+	document.body.classList.remove("view-apps");
+	$("apps-btn").setAttribute("aria-expanded", "false");
+}
+
+function showAppsList() {
+	appViewEl.classList.add("hidden");
+	appsPaneEl.classList.remove("hidden");
+}
+
+/** Open one app: read its HTML, install window.bayang, then run its scripts. */
+async function openApp(slug) {
+	const clean = validSlug(slug);
+	if (!clean || !booted) return;
+	closeApp();
+	const info = appsState.apps.find((a) => a.slug === clean) || infoFromTitle(clean, "", 0, 0);
+	$("app-title").textContent = info.name;
+	$("app-slug").textContent = `~/apps/${clean}`;
+	$("app-log").replaceChildren();
+	appViewEl.classList.remove("hidden");
+	appsPaneEl.classList.add("hidden");
+	appRootEl.innerHTML = '<p class="app-loading">Reading the app…</p>';
+	let html;
+	try {
+		html = await readAppFile(clean, "index.html", APP_HTML_MAX);
+	} catch (e) {
+		appRootEl.innerHTML = `<div class="app-fail"><p>Could not open <code>~/apps/${esc(clean)}</code>.</p><p>${esc(e.message || String(e))}</p><button type="button" class="btn" data-app-back>Back to apps</button></div>`;
+		return;
+	}
+	// window.bayang is bound to this app before any of its scripts run, and
+	// removed when the app is closed (see installBridge in the bridge issue).
+	appRootEl.replaceChildren();
+	installBridge(clean);
+	const mounted = mountApp(planApp(html, clean), { slug: clean, root: appRootEl, head: document.head });
+	openAppState = { slug: clean, mounted, info };
+	mounted.ready.then(() => {
+		const f = mounted.failed;
+		if (!f) return;
+		const p = document.createElement("p");
+		p.className = "app-fail-line";
+		p.textContent = `The app's ${f.kind} script failed: ${f.message}`;
+		appRootEl.append(p);
+	});
+}
+
+// window.bayang, bound to the open app before any of its scripts run. Every
+// call is one exec in the guest with HOME and nothing else in the environment
+// (a machine's Settings → Environment variables are for the agent's shell, not
+// for an app), a deadline, and a size cap; the viewer's log gets one line per
+// call so bridge use stays auditable outside the chat transcript.
+let appBridge = null;
+
+function installBridge(slug) {
+	uninstallBridge();
+	const log = $("app-log");
+	appBridge = createBridge({
+		exec: (file, args, opts) => kernel.exec(file, args, opts),
+		appDir: appDir(slug),
+		// A write is only real once the data disk is flushed: same coalesced
+		// sync a turn end uses, so an app's state survives the tab closing.
+		onWrite: () => scheduleSync(),
+		onCall: (c) => {
+			const line = document.createElement("div");
+			line.className = "app-log-line" + (c.ok ? "" : " err");
+			const cmd = document.createElement("span");
+			cmd.className = "app-log-cmd";
+			cmd.textContent = c.label;
+			line.append(cmd, `  ${c.code === null ? "error" : `exit ${c.code}`} · ${c.ms} ms`);
+			log.append(line);
+			while (log.childElementCount > 60) log.firstElementChild.remove();
+			log.scrollTop = log.scrollHeight;
+		},
+	});
+	window.bayang = appBridge;
+}
+
+function uninstallBridge() {
+	if (!appBridge) return;
+	try {
+		appBridge.dispose(); // runs the app's onCleanup callbacks, in reverse
+	} catch (e) {
+		console.warn("app cleanup failed", e);
+	}
+	appBridge = null;
+	try {
+		if (window.bayang) delete window.bayang;
+	} catch {
+		window.bayang = undefined;
+	}
+}
+
+/** Leave the viewer: tear the app down, then rescan (the list may have moved). */
+function closeApp() {
+	const state = openAppState;
+	openAppState = null;
+	uninstallBridge();
+	try {
+		state?.mounted?.destroy?.();
+	} catch (e) {
+		console.warn("app teardown failed", e);
+	}
+	removeAllApps(document, appRootEl);
+	appRootEl.replaceChildren();
+	$("app-log").replaceChildren();
+	showAppsList();
+}
+
+$("apps-btn").addEventListener("click", () => (isAppsOpen() ? closeApps() : openApps()));
+$("apps-reload").addEventListener("click", () => refreshApps());
+$("app-back").addEventListener("click", () => {
+	closeApp();
+	refreshApps();
+});
+$("app-refresh").addEventListener("click", () => {
+	if (openAppState) openApp(openAppState.slug);
+});
+appsListEl.addEventListener("click", (e) => {
+	const card = e.target.closest(".app-card");
+	if (card?.dataset.slug) openApp(card.dataset.slug);
+});
+appsEl.addEventListener("click", (e) => {
+	if (!e.target.closest("[data-app-back]")) return;
+	closeApp();
+	refreshApps();
+});
+document.addEventListener("keydown", (e) => {
+	if (e.key !== "Escape" || !isAppsOpen()) return;
+	if (openAppState) {
+		closeApp();
+		refreshApps();
+	} else closeApps();
+});
 
 // ---- event log -> chat (live turn and replay share one reducer) -----------
 // What an event *means* lives in chat/events.ts (pure, unit-tested); this only
@@ -3387,6 +3650,7 @@ async function boot(settings) {
 	sendEl.disabled = false;
 	modelEl.disabled = false;
 	setStatus("ready", "ok");
+	$("apps-btn").disabled = false;
 	// Don't pop the on-screen keyboard on touch devices; the user taps the box.
 	if (window.matchMedia("(hover: hover)").matches) promptEl.focus();
 	if (DEBUG) window.__kelir = {
