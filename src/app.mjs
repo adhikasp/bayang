@@ -1664,16 +1664,14 @@ async function setupGuest() {
 	// bash, git, curl, python3 and kelir are baked into the image; only the
 	// per-user config lives on the data disk.
 	// The image also carries kelir's base prompt (its own prompt.md plus the
-	// guest's runtime facts) at ~/.config/kelir/prompt.md. A disk made from an
-	// older image has none, so seed it from /etc/skel; an agent edit to a prompt
-	// already on the disk is left alone. The bayang repo location is appended
-	// when absent, so disks seeded by older images learn it too (a fresh disk
-	// gets it from the baked prompt and the grep matches there).
+	// guest's runtime facts) at ~/.config/kelir/prompt.md. The baked copy carries
+	// a "bayang-prompt N" marker: a disk whose prompt lacks the current N (none
+	// at all, or an older image's) gets the baked one, the old file kept as
+	// prompt.md.bak. A prompt with the marker is the agent's own and is left alone.
 	const ver = await sh(
 		"mkdir -p ~/.config/kelir && { [ -f ~/.config/kelir/config.toml ] || cat > ~/.config/kelir/config.toml <<'EOF'\n" +
 			CONFIG_TOML +
-			"EOF\n}; [ -f ~/.config/kelir/prompt.md ] || cp /etc/skel/.config/kelir/prompt.md ~/.config/kelir/prompt.md 2>/dev/null; " +
-			"grep -q 'github.com/adhikasp/bayang' ~/.config/kelir/prompt.md 2>/dev/null || echo '- Bayang source repo (public): https://github.com/adhikasp/bayang — clone it to ~/bayang when the task is bayang itself; needs a Wisp network mode (in Direct mode DNS fails, so name that instead of retrying).' >> ~/.config/kelir/prompt.md; kelir --version",
+			"EOF\n}; P=~/.config/kelir/prompt.md; grep -q 'bayang-prompt 2' $P 2>/dev/null || { [ -f $P ] && cp $P $P.bak; cp /etc/skel/.config/kelir/prompt.md $P 2>/dev/null; }; kelir --version",
 	);
 	if (ver.code !== 0) throw new Error("kelir is not in the image: " + ver.out);
 	const kelirVer = ver.out.split("\n").pop().trim();
