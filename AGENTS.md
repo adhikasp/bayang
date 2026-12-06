@@ -192,6 +192,21 @@ and the post that explains the idea ([*Bayang: a discardable agent runtime in
 your browser*](https://adhikasp.id/posts/bayang-discardable-agent-runtime-in-your-browser/)).
 Nothing there is saved, so the tab hides Save & restart.
 
+## Conversation list: desktop sidebar, phone drawer
+
+At ≥761px (the settings breakpoint) the conversation list is a 280px sidebar
+in the `.shell` layout row under the header (`index.html`): open by default,
+no scrim, and switching or starting a chat never closes it. ☰ collapses it
+to 0px (`body.side-closed`, persisted in `localStorage["bayang.sidebar"]`,
+applied by an inline script in `index.html` before first paint); while
+collapsed, ☰ carries a badge counting running (non-active) and done-unread
+chats. Settings hides the sidebar. Below 761px it is the original slide-over
+drawer: scrim, swipe in/out, closes on pick or Escape. `setDrawer` /
+`isDrawerOpen` in `app.mjs` speak both forms (`desktopMq`); rows paint live
+from the `turns` map (pulsing dot + "working") and `attnConvos` (a Map,
+convoId → turn failed: steady green/red dot + bold "done"/"failed" until the
+chat is opened). Covered by `test/e2e-sidebar.mjs`.
+
 ## Serve
 
 ```bash
@@ -237,6 +252,7 @@ APP_URL=… node test/pin-two.mjs        # offline: the second turn resumes the 
 APP_URL=… node test/env-vars.mjs       # offline: Settings → Environment rows reach the spawn, per machine
 APP_URL=… node test/live-shots.mjs     # mid-turn and end-of-turn screenshots from a real turn
 APP_URL=… node test/shots.mjs <label>  # design review: boot, empty, chat, settings × desktop/mobile
+APP_URL=… node test/e2e-sidebar.mjs   # desktop persistent sidebar (collapse/persist, live running→done-unread rows) + phone drawer regression, stubbed spawns
 ```
 
 `test/mock-turn.mjs` is the shared stub those offline drivers use: it replaces
@@ -250,11 +266,11 @@ reload. The first run downloads 750 MB; pass `PROFILE=…` to reuse one.
 ## Layout
 
 ```
-index.html             markup: header, hero + suggestions, composer, settings dialog, SVG sprite
+index.html             markup: header, shell (conversation sidebar/drawer + pane: hero, chat, composer, settings), SVG sprite
 src/app.mjs            the page: settings, kernel boot, wiring the modules below to the DOM
 src/chat/events.ts     kelir's NDJSON → actions (the pure reducer; a replay and a live turn share it)
 src/chat/markdown.ts   marked + DOMPurify + speed-highlight: model text → safe DOM
-src/chat/convos.ts     the chat drawer: ids, order, per-machine storage
+src/chat/convos.ts     the conversation list: ids, order, per-machine storage
 src/machines/model.ts  machine records and the migration from the pre-machines layout
 src/machines/env.ts    per-machine environment variables: names checked, list sanitized
 src/kernel/vm.ts       loads the unkernel SDK from dist/vm at runtime

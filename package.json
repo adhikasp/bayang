@@ -25,6 +25,7 @@
 		"test:oauth": "node test/oauth.mjs",
 		"test:local": "node test/local-run.mjs",
 		"test:env": "node test/env-vars.mjs",
+		"test:sidebar": "node test/e2e-sidebar.mjs",
 		"test:swipe": "node test/e2e-swipe.mjs",
 		"test:pwa": "node test/e2e-pwa.mjs"
 	},

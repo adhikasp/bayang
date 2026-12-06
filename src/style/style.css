@@ -313,6 +313,24 @@ body.busy #status::before {
 .icon-btn.danger:hover:not(:disabled) {
 	color: var(--err);
 }
+/* running / done-unread count on ☰ while the desktop sidebar is collapsed */
+#menu-btn {
+	position: relative;
+}
+.menu-badge {
+	position: absolute;
+	top: 1px;
+	right: 1px;
+	min-width: 16px;
+	height: 16px;
+	padding: 0 4px;
+	border-radius: 8px;
+	background: var(--accent);
+	color: var(--accent-ink);
+	font: 700 10px/16px var(--font);
+	text-align: center;
+	pointer-events: none;
+}
 
 /* ---------- transcript ---------- */
 main {
@@ -1266,8 +1284,8 @@ textarea#prompt:disabled {
 }
 
 /* ---------- settings ---------- */
-body.view-settings > main,
-body.view-settings > footer {
+body.view-settings .pane > main,
+body.view-settings .pane > footer {
 	display: none;
 }
 #settings {
@@ -2544,7 +2562,24 @@ body.view-settings #settings-btn {
 	color: var(--accent-ink);
 }
 
-/* ---------- conversations drawer ---------- */
+/* ---------- conversations drawer / desktop sidebar ---------- */
+/* The shell is the layout row under the header: the conversation list plus
+   the pane (chat, composer, settings). On desktop the list is a sidebar in
+   this row; on a phone it leaves the row and becomes the slide-over drawer
+   below, so the pane is simply full width there. */
+.shell {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: flex;
+	align-items: stretch;
+}
+.pane {
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
 .drawer-scrim {
 	position: fixed;
 	inset: 0;
@@ -2579,6 +2614,38 @@ body.drawer-open .drawer {
 body.drawer-open .drawer-scrim {
 	opacity: 1;
 	pointer-events: auto;
+}
+/* Desktop: the list stays put as a sidebar in the shell (no scrim, no
+   slide-over); ☰ collapses it to nothing and the pane takes the width.
+   Switching or starting a chat never collapses it (app.mjs only closes the
+   drawer on narrow screens). Settings is a full page, so it hides. */
+@media (min-width: 761px) {
+	.drawer-scrim {
+		display: none;
+	}
+	.drawer {
+		position: relative;
+		flex: 0 0 auto;
+		width: 280px;
+		transform: none;
+		visibility: visible;
+		box-shadow: none;
+		overflow: hidden;
+		transition:
+			width 0.24s var(--ease),
+			padding 0.24s var(--ease),
+			visibility 0.24s;
+	}
+	body.side-closed .drawer {
+		width: 0;
+		padding-left: 0;
+		padding-right: 0;
+		border-right: 0;
+		visibility: hidden;
+	}
+	body.view-settings .drawer {
+		display: none;
+	}
 }
 .drawer-head .btn {
 	display: flex;
@@ -2668,6 +2735,19 @@ body.drawer-open .drawer-scrim {
 }
 .convo.attn .convo-title {
 	font-weight: 600;
+}
+.convo.attn .convo-when {
+	color: var(--text-2);
+	font-weight: 600;
+}
+/* finished while away: a steady dot (green done, red failed) where the
+   running pulse was; the row stays bold until the chat is opened */
+.convo-run.convo-attn {
+	background: var(--ok);
+	animation: none;
+}
+.convo-run.convo-attn.failed {
+	background: var(--err);
 }
 /* all conversation views live in #log; the inactive ones are hidden */
 .convo-view[hidden] {
