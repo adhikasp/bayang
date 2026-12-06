@@ -146,6 +146,7 @@
 				<button type="button" role="tab" data-tab="model" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><span>Model</span></button>
 				<button type="button" role="tab" data-tab="network" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Network</span></button>
 				<button type="button" role="tab" data-tab="machine" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>Machine</span></button>
+				<button type="button" role="tab" data-tab="env" aria-selected="false"><svg class="icon" aria-hidden="true"><use href="#i-term"/></svg><span class="t-full">Environment</span><span class="t-short">Env</span></button>
 			</nav>
 		</div>
 		<div class="set-body">
@@ -266,6 +267,28 @@
 						<input id="home-import-file" type="file" accept=".gz,.tgz,application/gzip" hidden />
 					</div>
 					<p class="field-note"><small>Export writes <code>/home/user</code> as a <code>.tar.gz</code> — your files, chats and kelir config. Import extracts one back into the active machine (up to 32 MB).</small></p>
+				</div>
+			</div>
+			<div class="set-panel hidden" id="panel-env" data-panel="env" role="tabpanel">
+				<h3>Environment</h3><p class="set-lead">Variables every command the agent runs in this machine can read — a token for an API, a <code>GIT_AUTHOR_NAME</code>, a proxy. Kept in this browser, like the key; a machine never inherits another machine's list.</p>
+				<div class="field">
+					<p class="field-note" id="env-machine-note"><small></small></p>
+					<div id="env-list" class="env-list"></div>
+					<p class="field-note hidden" id="env-empty"><small>No variables yet.</small></p>
+					<div class="env-add">
+						<label class="lbl" for="env-name">Name</label>
+						<div class="key-row">
+							<input id="env-name" type="text" placeholder="GITHUB_TOKEN" spellcheck="false" autocapitalize="off" autocomplete="off" />
+						</div>
+						<label class="lbl" for="env-value">Value</label>
+						<div class="key-row">
+							<input id="env-value" type="password" placeholder="ghp_…" spellcheck="false" autocapitalize="off" autocomplete="off" />
+							<button type="button" id="env-eye" class="icon-btn" title="Show or hide the value" aria-label="Show or hide the value"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button>
+						</div>
+						<button type="button" id="env-add" class="btn">Add variable</button>
+					</div>
+					<p class="err hidden" id="env-err"></p>
+					<p class="field-note"><small>Takes effect on the next message: the agent's shell reads it at every turn, so no restart is needed. <b>These are not secrets stored securely</b> — anything on this page's origin can read them, and the agent can <code>echo</code> them, so use a token scoped to what the agent should do. Export home does not include them.</small></p>
 				</div>
 			</div>
 		</div>
