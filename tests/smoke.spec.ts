@@ -23,7 +23,13 @@ test("asks for a key instead of booting a guest with none", async ({ page }) => 
 	expect(state.status).toBe("choose a model");
 	expect(state.boot).not.toContain("Agent ready");
 	expect(errors).toEqual([]);
+	// First open is the one-button welcome; the settings form hides behind "More options".
+	await expect(page.locator("#welcome")).toBeVisible();
+	await expect(page.locator("#wel-start")).toBeVisible();
+	await expect(page.locator("#settings")).toBeHidden();
+	await page.locator("#wel-more").click();
 	await expect(page.locator("#settings")).toBeVisible();
+	await expect(page.locator("#welcome")).toBeHidden();
 });
 
 test("keeps the shell usable and unoverflowed on a phone", async ({ page }) => {

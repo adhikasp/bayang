@@ -109,18 +109,14 @@
 	<div class="wrap" id="log">
 		<section id="empty">
 			<div class="stage" aria-hidden="true"><i class="lamp"></i><svg class="hero-mark"><use href="#logo"/></svg></div>
-			<h2>A full AI agent, <em>running entirely in your browser</em></h2>
-			<p>It plans, runs shell commands and edits files on its own sandboxed Linux machine inside this tab. No server, nothing to install.</p>
+			<h2>An AI with its own computer, <em>inside this tab</em></h2>
+			<p>Ask for something. It writes code and runs it on a private Linux machine, while you watch.</p>
 			<div class="specs" id="specs"></div>
 			<div class="suggest" id="suggest">
 				<button type="button" data-prompt="What machine am I actually running on? Check the kernel, the CPU and the memory, and summarise it for me.">
 					<span class="s-ico"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg></span><span><span class="s-t">Inspect this machine</span><span class="s-d">Kernel, CPU, memory, uptime</span></span></button>
 				<button type="button" data-prompt="Write a small shell script that prints the first 20 prime numbers, run it, and show me the output.">
 					<span class="s-ico"><svg class="icon" aria-hidden="true"><use href="#i-term"/></svg></span><span><span class="s-t">Write and run a script</span><span class="s-d">Primes in plain shell</span></span></button>
-				<button type="button" data-prompt="Walk me through the filesystem layout of this machine: what is mounted where, how much space is used, and what lives in my home directory.">
-					<span class="s-ico"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg></span><span><span class="s-t">Tour the filesystem</span><span class="s-d">Mounts, disk usage, home</span></span></button>
-				<button type="button" data-prompt="Benchmark this machine: time a sha256sum over 32 MB of zeros and a loop of 200000 shell iterations, then tell me how it compares to a normal computer.">
-					<span class="s-ico"><svg class="icon" aria-hidden="true"><use href="#i-zap"/></svg></span><span><span class="s-t">Benchmark it</span><span class="s-d">How fast is Linux in wasm?</span></span></button>
 				<button type="button" class="needs-net" data-prompt="Use curl to fetch https://example.com, then tell me what the page says and which headers the server sent.">
 					<span class="s-ico"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg></span><span><span class="s-t">Fetch a web page</span><span class="s-d">curl through the network</span></span></button>
 				<button type="button" class="needs-net" data-prompt="Clone https://github.com/pithings/unkernel (shallow, depth 1) and give me a five-line summary of what the project is.">
@@ -149,6 +145,23 @@
 		</div>
 	</div>
 </footer>
+
+<section id="welcome" class="hidden" aria-labelledby="wel-title">
+	<div class="wel-card">
+		<div class="stage" aria-hidden="true"><i class="lamp"></i><svg class="hero-mark"><use href="#logo"/></svg></div>
+		<h2 id="wel-title">An AI with its own computer, <em>inside this tab</em></h2>
+		<p class="wel-lead">Tell it what you want. It writes code, runs commands and builds things on a private Linux machine while you watch.</p>
+		<ul class="wel-points">
+			<li>Nothing to install</li>
+			<li>Safe to break</li>
+			<li>Stays in your browser</li>
+		</ul>
+		<button type="button" id="wel-start" class="btn primary big">Start free with OpenRouter</button>
+		<p class="wel-note">One sign-in, no credit card.</p>
+		<button type="button" id="wel-local" class="btn ghost">No account? Run a small model on this device</button>
+		<button type="button" id="wel-more" class="linkish">More options</button>
+	</div>
+</section>
 
 <section id="settings" class="hidden" aria-labelledby="dlg-title">
 	<form id="settings-form" autocomplete="off">
