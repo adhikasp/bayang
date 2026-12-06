@@ -1,7 +1,19 @@
 {
 	"$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
 	"files": {
-		"includes": ["src/chat/**", "src/machines/**", "src/kernel/**", "src/ui/**", "src/lib/**", "scripts/**", "test/*.mjs", "*.ts", "package.json"]
+		"includes": [
+			"src/chat/**",
+			"src/machines/**",
+			"src/kernel/**",
+			"src/ui/**",
+			"src/lib/**",
+			"scripts/**",
+			"tests/**",
+			"test/mock-turn.mjs",
+			"test/*.test.mjs",
+			"*.ts",
+			"package.json"
+		]
 	},
 	"formatter": {
 		"enabled": true,
@@ -12,7 +24,7 @@
 	"linter": {
 		"enabled": true,
 		"rules": {
-			"recommended": true,
+			"preset": "recommended",
 			"suspicious": {
 				"noExplicitAny": "off",
 				"noAssignInExpressions": "off",

@@ -10,7 +10,10 @@ const URL = process.env.APP_URL || "http://127.0.0.1:8791/";
 const debugUrl = (u) => (u.includes("?") ? u + "&debug" : u + "?debug");
 const WISP = process.env.WISP || "ws://127.0.0.1:5001";
 let bad = 0;
-const ok = (c, m, x = "") => { console.log((c ? "PASS " : "FAIL ") + m + (c ? "" : "  " + x)); if (!c) bad++; };
+const ok = (c, m, x = "") => {
+	console.log((c ? "PASS " : "FAIL ") + m + (c ? "" : "  " + x));
+	if (!c) bad++;
+};
 // Without a real export the two turns are stubbed: this test is about the page
 // resuming its own session in place, not about what Go answers.
 const EXPORT = process.env.GO_EXPORT || "";
@@ -18,20 +21,45 @@ const real = !!EXPORT && fs.existsSync(EXPORT);
 const entry = real ? JSON.parse(fs.readFileSync(EXPORT, "utf8")).find((e) => e.integrationID === "opencode") : null;
 // A credential that already names its workspace: boot then never calls opencode.ai.
 const goAuth = real
-	? { access: entry.value.access, refresh: entry.value.refresh, expires: entry.value.expires, ...(entry.value.metadata?.orgID ? { orgID: entry.value.metadata.orgID } : {}) }
+	? {
+			access: entry.value.access,
+			refresh: entry.value.refresh,
+			expires: entry.value.expires,
+			...(entry.value.metadata?.orgID ? { orgID: entry.value.metadata.orgID } : {}),
+		}
 	: FAKE_GO_AUTH;
 console.log("GO CREDENTIAL", real ? "real (opencode store)" : "stubbed turn");
 const b = await chromium.launch({ executablePath: chromium.executablePath(), headless: true, args: ["--no-sandbox"] });
 const c = await b.newContext();
-await c.addInitScript(([wisp, goAuth]) => {
-	localStorage.setItem("bayang.settings", JSON.stringify({ goAuth }));
-	localStorage.setItem("bayang.machines", JSON.stringify([{ id: "default", name: "Default", memMiB: 2048, cpus: 1, provider: "opencode-go", model: "deepseek-v4.1-flash", net: "custom", wisp, createdAt: 1, lastUsed: 1 }]));
-}, [WISP, goAuth]);
+await c.addInitScript(
+	([wisp, goAuth]) => {
+		localStorage.setItem("bayang.settings", JSON.stringify({ goAuth }));
+		localStorage.setItem(
+			"bayang.machines",
+			JSON.stringify([
+				{
+					id: "default",
+					name: "Default",
+					memMiB: 2048,
+					cpus: 1,
+					provider: "opencode-go",
+					model: "deepseek-v4.1-flash",
+					net: "custom",
+					wisp,
+					createdAt: 1,
+					lastUsed: 1,
+				},
+			]),
+		);
+	},
+	[WISP, goAuth],
+);
 const p = await c.newPage();
 // The stub answers both turns with ALPHA; what the second turn proves is that the
 // page asked for the same session again (one chat, no restart).
 if (!real) await c.addInitScript(installTurnStub, ONE_STEP("ALPHA"));
-const errs = []; p.on("pageerror", (e) => errs.push(e.message));
+const errs = [];
+p.on("pageerror", (e) => errs.push(e.message));
 await p.goto(debugUrl(URL), { waitUntil: "domcontentloaded" });
 await p.waitForFunction(() => ["ok", "err"].includes(document.querySelector("#status")?.className), { timeout: 300000 });
 if (!real) await p.evaluate(() => window.__stubSpawn(window.__kelir.kernel));

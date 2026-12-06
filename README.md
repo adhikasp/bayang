@@ -23,7 +23,7 @@ browser tab
 
 | Mode | What the guest can reach | How |
 |---|---|---|
-| **Direct (fetch)**, default | OpenRouter only | `public/net-fetch.mjs`: a custom unkernel `NetBackend`. The guest speaks plain HTTP to `openrouter.ai` (`KELIR_BASE_URL=http://openrouter.ai/api/v1`); the backend parses that request (POST bodies, chunked uploads), replays it with the page's `fetch()` and streams the response back (SSE works). No proxy, no third party. The kernel runs on the page's thread with an IndexedDB disk, because a worker can only build network *specs*, not objects. |
+| **Direct (fetch)**, default | OpenRouter only | `src/net-fetch.mjs`: a custom unkernel `NetBackend`. The guest speaks plain HTTP to `openrouter.ai` (`KELIR_BASE_URL=http://openrouter.ai/api/v1`); the backend parses that request (POST bodies, chunked uploads), replays it with the page's `fetch()` and streams the response back (SSE works). No proxy, no third party. The kernel runs on the page's thread with an IndexedDB disk, because a worker can only build network *specs*, not objects. |
 | **Custom Wisp URL** | the whole internet | any [Wisp](https://github.com/MercuryWorkshop/wisp-protocol) server you run. |
 
 There is deliberately no preset for MercuryWorkshop's public demo Wisp server (it asks not to be used by public-facing sites). unkernel's own `wss://wisp.unkernel.dev:6680/` is origin-allowlisted (404 to anyone
@@ -33,17 +33,26 @@ else); to use it, ask its author to allowlist your origin.
 
 ```bash
 npm install
-KELIR_BIN=/path/to/static-aarch64-kelir npm run build     # kelir binary is cached in vendor/ after the first time
+npm run image                                             # bake the guest image → vendor/image.erofs
+KELIR_BIN=/path/to/static-aarch64-kelir npm run image      # with your own kelir binary
+npm run build                                             # → dist/
 ```
 
-`npm run build` (scripts/build.mjs) does:
+Two steps, deliberately separate: the image is the slow, Docker-dependent one and
+changes rarely; the app build is sub-second and runs on every edit and in watch mode.
+
+`npm run image` (scripts/build-image.mjs) does:
 
 1. fetches the stock `alpine.erofs` of the matching unkernel release into `vendor/`;
 2. **bakes our own image** (`image/`): in Docker it unpacks the stock image, installs
    `bash git curl` (aarch64) with apk, drops `kelir` into `/usr/local/bin`, and repacks
-   a zstd erofs labelled `kwroot` → `dist/assets/image.erofs` (~14 MB). Re-baked only when
-   an input changes; `FORCE=1` redoes it, `IMAGE_PACKAGES="bash git curl jq"` adds packages;
-3. copies the page (`public/`) and the unkernel SDK (`node_modules/unkernel/dist` → `dist/vm/`).
+   a zstd erofs labelled `kwroot` → `vendor/image.erofs` (~14 MB). Re-baked only when
+   an input changes; `FORCE=1` redoes it, `IMAGE_PACKAGES="bash git curl jq"` adds packages.
+
+`npm run build` (Vite, `vite.config.ts`) bundles `index.html` + `src/` into `dist/`, then
+a post-build step (scripts/vendor.mjs) copies the runtime assets the bundler must not
+touch — the unkernel SDK to `dist/vm/`, wllama to `dist/llm/`, the image to
+`dist/assets/image.erofs` — and `public/` supplies the icons, manifest and service worker.
 
 Needs Docker for the image bake (the toolbox compiles erofs-utils with zstd, which Alpine's build lacks).
 
@@ -53,7 +62,7 @@ The guest is `aarch64-unknown-linux-musl`:
 
 ```bash
 cargo +nightly zigbuild --release --target aarch64-unknown-linux-musl
-KELIR_BIN=target/aarch64-unknown-linux-musl/release/kelir npm run build
+KELIR_BIN=target/aarch64-unknown-linux-musl/release/kelir npm run image
 ```
 
 ## The on-device model (no key, no network)
@@ -67,7 +76,7 @@ download.
 | Weights | [LFM3-1.7B](https://huggingface.co/LiquidAI), `Q2_K` GGUF (750 MB) from mradermacher's i1 set, pinned to one commit |
 | Engine | [wllama](https://github.com/ngxson/wllama) 4 — llama.cpp compiled to wasm, with its WebGPU backend |
 | Cache | the `ModelManager` keeps the file in the browser's Cache Storage; a reload re-reads it in ~3 s with zero network requests |
-| Guest view | an OpenAI-compatible endpoint at `http://local.llm/v1`, answered by the page's `fetch()` hook (`public/local-llm.mjs`) |
+| Guest view | an OpenAI-compatible endpoint at `http://local.llm/v1`, answered by the page's `fetch()` hook (`src/local-llm.mjs`) |
 
 The kernel's custom `NetBackend` is what makes this possible: the guest speaks
 plain HTTP to a routed name, and the page decides to answer it locally rather
@@ -99,6 +108,11 @@ turned off: with thinking on, the model spent the entire token budget in
 `npm run test:local` serves `dist/` with the COOP/COEP headers the kernel needs (8792)
 and drives the whole path — download, cache, boot, one turn, cached reload — with a
 profile of its own. The first run downloads 750 MB; pass `PROFILE=…` to reuse one.
+
+```bash
+npm run test:local          # first run downloads the 750 MB model
+PROFILE=/tmp/bayang-local npm run test:local
+```
 
 ## Connecting OpenRouter
 
@@ -176,42 +190,75 @@ and fall back to an instant swap under `prefers-reduced-motion`.
 
 ## Tests
 
-Headless Chromium (playwright-core) drives the built site. They need a working
-`OPENROUTER_API_KEY` (env or `.env`; copy `.env.example`) and spend a turn each.
+Four layers, cheapest first. None of the offline layers needs a key or the network.
 
 ```bash
-node test/net-fetch.test.mjs                         # unit: the fetch backend, no network
-npm run test:oauth                                   # the connect flow, against a local mock: no key, no internet
-APP_URL=http://127.0.0.1:8791/ node test/e2e.mjs     # boot + one agent turn (NET=fetch|custom)
-APP_URL=… node test/e2e-extra.mjs                    # key dialog, persistence across reload, main-thread stalls
-APP_URL=… npm run test:mobile                        # 320 / 390 / 412 px, keyboard shrink
-APP_URL=… npm run test:ui                            # transcript ordering, collapsed calls, markdown
-APP_URL=… node test/live-shots.mjs                  # mid-turn and end-of-turn screenshots from a real turn
-APP_URL=… npm run test:pwa                           # manifest/SW/share/export/import/drops, no model turn
-APP_URL=… node test/shots.mjs <label>                # design review: boot, empty, chat, settings × desktop/mobile (SCHEME=light too)
+npm test                                  # vitest: the pure modules (events, markdown, convos, machines)
+npx tsc --noEmit && npm run lint          # types, then biome
+npx playwright test                       # smoke: boots with no key, renders a transcript, isolates itself
+APP_URL=http://127.0.0.1:8791/ node test/e2e.mjs   # boot + one real agent turn (needs OPENROUTER_API_KEY)
 ```
+
+The `test/*.mjs` drivers (playwright-core, headless Chromium) cover the rest, and each
+opens its own topic. They need `OPENROUTER_API_KEY` (env or `.env`; copy `.env.example`)
+and spend a turn each — except the ones marked offline, which stub the guest.
+
+```bash
+APP_URL=… node test/e2e-extra.mjs      # key dialog, persistence across reload, main-thread stalls
+APP_URL=… npm run test:mobile          # 320 / 390 / 412 px, keyboard shrink
+APP_URL=… npm run test:ui              # transcript ordering, collapsed calls, markdown
+APP_URL=… npm run test:pwa             # manifest/SW/share/export/import/drops, no model turn
+APP_URL=… node test/xss.mjs            # model output cannot execute markup (fails on the old build)
+APP_URL=… node test/pin-check.mjs      # offline: which session/provider/argv a turn asks for
+APP_URL=… node test/pin-e2e.mjs        # offline: a chat pinned to another provider is not resumed
+APP_URL=… node test/pin-two.mjs        # offline: the second turn resumes the same session in place
+APP_URL=… node test/live-shots.mjs     # mid-turn and end-of-turn screenshots from a real turn
+APP_URL=… node test/shots.mjs <label>  # design review: boot, empty, chat, settings × desktop/mobile
+```
+
+`test/mock-turn.mjs` is the shared stub those offline drivers use: it replaces
+`kernel.spawn`, records the argv and env the page would hand the guest, and answers with
+a scripted `kelir run --json` stream. That is what makes a turn assertable without a key.
+
+`npm run test:local` is separate: it serves `dist/` with the COOP/COEP headers the kernel
+needs (8792) and drives the on-device model path — download, cache, boot, one turn, cached
+reload. The first run downloads 750 MB; pass `PROFILE=…` to reuse one.
+
+## Layout
+
+```
+index.html             markup: header, hero + suggestions, composer, settings dialog, SVG sprite
+src/app.mjs            the page: settings, kernel boot, wiring the modules below to the DOM
+src/chat/events.ts     kelir's NDJSON → actions (the pure reducer; a replay and a live turn share it)
+src/chat/markdown.ts   marked + DOMPurify + speed-highlight: model text → safe DOM
+src/chat/convos.ts     the chat drawer: ids, order, per-machine storage
+src/machines/model.ts  machine records and the migration from the pre-machines layout
+src/kernel/vm.ts       loads the unkernel SDK from dist/vm at runtime
+src/net-fetch.mjs      the fetch()-based NetBackend
+src/local-llm.mjs      wllama in the tab, served to the guest at http://local.llm/v1
+src/ui/icon.ts         the SVG sprite lookup
+src/style/style.css    the design system: tokens, dark/light, motion, components
+public/sw.js           service worker: cross-origin isolation + the share target + notifications
+public/manifest.json   installability, icons, the Android share target
+public/icons/          app icons (192/512, maskable, apple-touch)
+image/                 Dockerfile + bake.sh: the guest image
+scripts/build-image.mjs  the image bake (slow, Docker) → vendor/image.erofs
+scripts/vendor.mjs       copies the runtime assets into dist/ after a Vite build
+scripts/deploy.mjs       rsync dist/ (+ .br/.gz sidecars) to gatotkaca
+tests/smoke.spec.ts      the Playwright suite CI can run: no key, no model turn
+test/                    the by-hand drivers, and mock-turn.mjs (the offline turn stub)
+test/oauth-mock.mjs      a stand-in openrouter.ai that serves dist/ and checks PKCE for real
+```
+
+Modules under `src/` are split by the decision they make, not by the DOM they touch:
+the pure ones take plain data and return actions, so they are unit-testable in node, and
+`app.mjs` only applies the actions. `docs/architecture-plan.md` records why.
 
 ## Notes and limits
 
-- **Direct mode reaches OpenRouter only.** `git clone`, `curl https://…` and `apk add` fail with "could not resolve host". Use a Wisp mode for those, or add CORS-friendly hosts to `FETCH_HOSTS` in `app.mjs` (plain-HTTP requests to them get replayed over `fetch()`, GET and POST).
+- **Direct mode reaches OpenRouter only.** `git clone`, `curl https://…` and `apk add` fail with "could not resolve host". Use a Wisp mode for those, or add CORS-friendly hosts to `FETCH_HOSTS` in `src/app.mjs` (plain-HTTP requests to them get replayed over `fetch()`, GET and POST).
 - **Free models are flaky**: `:free` models often answer 429; the picker lists them anyway and a failed turn says so.
 - **Your key is in the page.** Anything running on the same origin (including the guest's code, which is yours) can read `localStorage`. Do not host this page next to untrusted apps.
 - **One tab, one VM.** Another tab boots its own kernel; direct mode's IndexedDB disk is single-tab.
 - **Mobile**: iOS Safari is untested through the boot path; Chrome on Android works.
 - Licences: unkernel is MIT + GPL-2.0-only (its Alpine image), kelir MIT.
-
-## Layout
-
-```
-public/index.html       markup: header, hero + suggestions, composer, settings dialog, SVG sprite
-public/style.css        the design system: tokens, dark/light, motion, components
-public/app.mjs          settings, kernel boot, kelir NDJSON → transcript, syntax highlighting
-public/net-fetch.mjs    the fetch()-based NetBackend
-public/sw.js           service worker: cross-origin isolation + the share target + notifications
-public/manifest.json  installability, icons, the Android share target
-public/icons/          app icons (192/512, maskable, apple-touch)
-image/                  Dockerfile + bake.sh: the guest image
-scripts/build.mjs       build → dist/
-test/                   unit test + playwright drivers
-test/oauth-mock.mjs     a stand-in openrouter.ai that serves dist/ and checks PKCE for real
-```

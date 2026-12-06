@@ -67,10 +67,18 @@ console.log("SPAWN", JSON.stringify(spawns));
 console.log("ACTIVE", before, "->", after.active, "list", after.list.map((x) => `${x.id}:${x.provider}`).join(" "));
 ok(spawns.length === 1, "one spawn for the turn", JSON.stringify(spawns.map((x) => x.args)));
 ok(after.active !== before, "the chat moved to a new session", after.active);
-ok(spawns.some((x) => x.args.includes("--provider") && x.args[x.args.indexOf("--provider") + 1] === "opencode-go"), "the turn asked for opencode-go", argvs[0]);
+ok(
+	spawns.some((x) => x.args.includes("--provider") && x.args[x.args.indexOf("--provider") + 1] === "opencode-go"),
+	"the turn asked for opencode-go",
+	argvs[0],
+);
 ok(!argvs[0]?.includes(before + " "), "it is not the old (openrouter) session", argvs[0]);
 // The key the page hands the guest is the sign-in's, not the OpenRouter one.
-ok(Object.values(spawns[0]?.env || {}).includes(FAKE_GO_AUTH.access), "the turn got the Go token, not an openrouter key", JSON.stringify(Object.keys(spawns[0]?.env || {})));
+ok(
+	Object.values(spawns[0]?.env || {}).includes(FAKE_GO_AUTH.access),
+	"the turn got the Go token, not an openrouter key",
+	JSON.stringify(Object.keys(spawns[0]?.env || {})),
+);
 const old = after.list.find((x) => x.id === before);
 ok(old && old.used, "the old chat is still in the drawer", JSON.stringify(old));
 ok(errs.length === 0, "no page errors", errs.slice(0, 3).join(" | "));

@@ -28,7 +28,12 @@ let real = false;
 if (EXPORT && fs.existsSync(EXPORT)) {
 	const entry = JSON.parse(fs.readFileSync(EXPORT, "utf8")).find((e) => e.integrationID === "opencode");
 	if (entry?.value?.access) {
-		goAuth = { access: entry.value.access, refresh: entry.value.refresh, expires: entry.value.expires, ...(entry.value.metadata?.orgID ? { orgID: entry.value.metadata.orgID } : {}) };
+		goAuth = {
+			access: entry.value.access,
+			refresh: entry.value.refresh,
+			expires: entry.value.expires,
+			...(entry.value.metadata?.orgID ? { orgID: entry.value.metadata.orgID } : {}),
+		};
 		real = true;
 	}
 }
