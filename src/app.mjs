@@ -6,7 +6,7 @@
 // OpenRouter key (or the choice of the on-device model) and the network choice
 // live in the browser (settings dialog).
 import { loadVm } from "./kernel/vm.ts";
-import { MAX_GUEST_IMAGE_BYTES, esc, renderMarkdown, upgradeCode, upgradeImages } from "./chat/markdown.ts";
+import { MAX_GUEST_IMAGE_BYTES, embedInfo, esc, renderMarkdown, upgradeCode, upgradeImages } from "./chat/markdown.ts";
 import { initialState, isBlobRef, parseLine, reduce, splitLines } from "./chat/events.ts";
 import { icon } from "./ui/icon.ts";
 import { navMarkup } from "./ui/nav.ts";
@@ -21,7 +21,8 @@ import { fetchBackend } from "./net-fetch.mjs";
 import { startWelcomeDemo } from "./ui/welcome-demo.mjs";
 import { ENV_MAX, envKeyFor, envMap, loadEnv, nameProblem, saveEnv } from "./machines/env.ts";
 import { APPS_DIR, APP_HTML_MAX, SCAN_CMD, agoText, appDir, appManifestPath, infoFromTitle, parseScan, sanitizeManifest, sizeText, titleOf, validSlug } from "./apps/model.ts";
-import { mountApp, planApp, removeAllApps } from "./apps/loader.ts";
+import { mountApp, mountRegistry, planApp, removeAllApps } from "./apps/loader.ts";
+import { INLINE_ATTR, PENDING_STATE, SLOT_ATTR, STATE_ATTR, embedRoom, failureHtml, frameHtml, noticeHtml, planEmbeds } from "./apps/embed.ts";
 import { MAX_BUFFER_DEFAULT, createBridge } from "./apps/bridge.ts";
 
 const $ = (id) => document.getElementById(id);
@@ -1585,15 +1586,20 @@ function scrollDown(force = false) {
 // replay-while-running dance). A finished convo's view is dropped when you
 // switch away from it — the next visit replays its events.jsonl, as before —
 // which bounds the retained DOM to the active convo plus any still running.
+// `embeds` is the apps mounted in this view's bubbles (src/apps/embed.ts): they
+// are torn down with the view, because a mount is a running script.
+// `embedsReserved` counts the slots a mount pass has claimed but not yet filled,
+// so two passes in one tick cannot both spend the same last slot (see
+// upgradeEmbeds).
 const emptyNode = $("empty");
-const views = new Map(); // convoId -> {id, el, flowEl, callEls, typingEl, replayed}
+const views = new Map(); // convoId -> {id, el, flowEl, callEls, typingEl, replayed, embeds}
 function viewFor(id) {
 	let v = views.get(id);
 	if (v) return v;
 	const el = document.createElement("div");
 	el.className = "convo-view";
 	el.hidden = id !== convos.active;
-	v = { id, el, flowEl: null, callEls: new Map(), typingEl: null, replayed: false };
+	v = { id, el, flowEl: null, callEls: new Map(), typingEl: null, replayed: false, embeds: new Map(), embedsReserved: 0 };
 	views.set(id, v);
 	logEl.appendChild(el);
 	return v;
@@ -1604,6 +1610,7 @@ function activeView() {
 function dropView(id) {
 	const v = views.get(id);
 	if (!v || turns.has(id)) return; // a running turn keeps its view, hidden or not
+	clearEmbeds(v);
 	v.el.remove();
 	views.delete(id);
 }
@@ -1611,6 +1618,7 @@ function clearEmpty() {
 	emptyNode.remove();
 }
 function resetView(view) {
+	clearEmbeds(view);
 	view.el.replaceChildren();
 	view.flowEl = null;
 	view.callEls = new Map();
@@ -1640,7 +1648,9 @@ function addMessage(role, text, opts = {}) {
 		body.innerHTML = renderMarkdown(text);
 		// Code blocks start as escaped text and gain their colours when the grammar
 		// module arrives; the message never waits for it. Local markdown images
-		// likewise start as captions and gain their bytes from the guest.
+		// likewise start as captions and gain their bytes from the guest. An app
+		// embed is not upgraded here: it runs a script, so it is left to the mount
+		// pass below, once the bubble is in the document.
 		upgradeCode(body);
 		upgradeImages(body, { loadGuestImage, cacheKey: activeMachineId || "" });
 		body._raw = String(text);
@@ -1659,6 +1669,15 @@ function addMessage(role, text, opts = {}) {
 	if (role === "user") view.el.appendChild(wrap);
 	else flowFor(view).appendChild(wrap);
 	if (viewIsActive(view)) scrollDown(role === "user");
+	// Mounted last, and only now that the bubble is in the document: a mount reads
+	// its app from the guest (an await), and a frame whose element is not yet
+	// attached has nowhere to put the result. An inline app renders with no await
+	// at all and would be dropped by the same check.
+	//
+	// There is no "wait for the turn" flag here: a bubble's text is always a whole
+	// step's, and a fence that is still open (the shape a streamed reply has) is
+	// rendered as code by markdown.ts, so it produces no marker to mount.
+	if (role === "agent") upgradeEmbeds(body, view);
 	return body;
 }
 
@@ -1836,7 +1855,7 @@ async function setupGuest() {
 	const ver = await sh(
 		"mkdir -p ~/.config/kelir && { [ -f ~/.config/kelir/config.toml ] || cat > ~/.config/kelir/config.toml <<'EOF'\n" +
 			CONFIG_TOML +
-			"EOF\n}; P=~/.config/kelir/prompt.md; grep -q 'bayang-prompt 3' $P 2>/dev/null || { [ -f $P ] && cp $P $P.bak; cp /etc/skel/.config/kelir/prompt.md $P 2>/dev/null; }; kelir --version",
+			"EOF\n}; P=~/.config/kelir/prompt.md; grep -q 'bayang-prompt 4' $P 2>/dev/null || { [ -f $P ] && cp $P $P.bak; cp /etc/skel/.config/kelir/prompt.md $P 2>/dev/null; }; kelir --version",
 	);
 	if (ver.code !== 0) throw new Error("kelir is not in the image: " + ver.out);
 	const kelirVer = ver.out.split("\n").pop().trim();
@@ -2029,17 +2048,23 @@ async function openApp(slug) {
 	});
 }
 
-// window.bayang, bound to the open app before any of its scripts run. Every
-// call is one exec in the guest with HOME and nothing else in the environment
-// (a machine's Settings → Environment variables are for the agent's shell, not
-// for an app), a deadline, and a size cap; the viewer's log gets one line per
-// call so bridge use stays auditable outside the chat transcript.
-let appBridge = null;
-
+// window.bayang, the page's global bridge. There is one window and there can be
+// several live apps — the viewer's and up to EMBED_MAX apps mounted in a chat —
+// so every mount gets its OWN bridge as a lexical binding (loader.ts: a classic
+// script is called with `bayang` as its parameter, a module gets it as an
+// import). This global is the fallback for the two things a binding cannot
+// reach: `window.bayang` spelled out, and a callback that runs after the mount
+// was torn down. It answers with the viewer's bridge while the viewer has an
+// app open, and with the first live mount's otherwise — never with a disposed
+// one, because a disposed bridge rejects every call. See image/docs/apps.md for
+// what an app may and may not rely on.
+let viewerBridge = null;
+/** An app's own `window.bayang = …` still wins, as it did before; a mount resets it. */
+let bayangOverride = null;
 function installBridge(slug) {
 	uninstallBridge();
 	const log = $("app-log");
-	appBridge = createBridge({
+	viewerBridge = createBridge({
 		exec: (file, args, opts) => kernel.exec(file, args, opts),
 		appDir: appDir(slug),
 		// A write is only real once the data disk is flushed: same coalesced
@@ -2057,21 +2082,48 @@ function installBridge(slug) {
 			log.scrollTop = log.scrollHeight;
 		},
 	});
-	window.bayang = appBridge;
+	syncBayangGlobal();
 }
 
 function uninstallBridge() {
-	if (!appBridge) return;
+	if (!viewerBridge) return;
 	try {
-		appBridge.dispose(); // runs the app's onCleanup callbacks, in reverse
+		viewerBridge.dispose(); // runs the app's onCleanup callbacks, in reverse
 	} catch (e) {
 		console.warn("app cleanup failed", e);
 	}
-	appBridge = null;
-	try {
-		if (window.bayang) delete window.bayang;
-	} catch {
-		window.bayang = undefined;
+	viewerBridge = null;
+	syncBayangGlobal();
+}
+
+/** The bridge `window.bayang` should answer with right now, or null. */
+function currentBridge() {
+	if (bayangOverride) return bayangOverride;
+	if (viewerBridge) return viewerBridge;
+	for (const b of mountRegistry().values()) return b;
+	return null;
+}
+
+/** Re-point the global at the live bridge (see the comment above installBridge). */
+function syncBayangGlobal() {
+	bayangOverride = null;
+	if (!currentBridge()) {
+		try {
+			delete window.bayang;
+		} catch {
+			window.bayang = undefined;
+		}
+		return;
+	}
+	if (!Object.getOwnPropertyDescriptor(window, "bayang")?.get) {
+		Object.defineProperty(window, "bayang", {
+			configurable: true,
+			enumerable: true,
+			get: () => currentBridge(),
+			set: (v) => {
+				bayangOverride = v;
+			},
+		});
 	}
 }
 
@@ -2089,6 +2141,183 @@ function closeApp() {
 	appRootEl.replaceChildren();
 	$("app-log").replaceChildren();
 	showAppsList();
+}
+
+// ---- apps embedded in a message -----------------------------------------
+// A reply can say `![](app:system-info)`, ```app <slug>``` or ```html-app …```;
+// markdown.ts turns each into an inert marker (src/apps/embed.ts) and this is
+// the pass that makes it a live app, right there in the bubble — the same
+// loader, the same bridge, no iframe and no server, exactly like the Apps view.
+//
+// What it takes to be correct here, and why each piece exists:
+//   - it runs when the message's DOM exists (addMessage, and only for a bubble
+//     whose text is complete), never per streamed token;
+//   - one marker mounts once: data-app-state is claimed before the first await,
+//     and a re-render builds fresh markers anyway;
+//   - the mounts belong to the conversation view (view.embeds), so a view reset,
+//     a dropped view, a deleted chat or a machine switch tears them down with
+//     their cleanups and their style tags;
+//   - each mount gets its own bridge (loader.ts `binding`), and the global
+//     follows the live mounts (see syncBayangGlobal);
+//   - the cap is per view (EMBED_MAX), and everything over it, broken or failed
+//     gets a visible line or box in place — never a blank.
+
+/** Mount the markers in one just-rendered message body. */
+async function upgradeEmbeds(root, view) {
+	if (!kernel || !booted || !view) return;
+	const plan = planEmbeds(root, {
+		limit: embedRoom(view.embeds?.size ?? 0, view.embedsReserved ?? 0),
+		inlineHtml: (el) => embedInfo(el)?.html ?? null,
+	});
+	for (const { el, reason } of plan.bad) {
+		el.setAttribute(STATE_ATTR, "bad");
+		el.innerHTML = noticeHtml({ reason });
+	}
+	for (const { el, reason } of plan.overflow) {
+		const slug = el.getAttribute(SLOT_ATTR) || "";
+		el.setAttribute(STATE_ATTR, "overflow");
+		el.innerHTML = noticeHtml({ reason, slug: validSlug(slug) ? slug : "", what: el.hasAttribute(INLINE_ATTR) ? "inline app" : `~/apps/${slug}` });
+	}
+	// The slots are claimed NOW, before the first await, not as each mount
+	// finishes: a mount reads its app from the guest, so two bodies mounting in
+	// the same tick (two steps of one turn, a replay racing a live bubble) would
+	// otherwise both read a full cap and start twice as many apps as allowed.
+	view.embedsReserved = (view.embedsReserved ?? 0) + plan.live.length;
+	for (const task of plan.live) {
+		task.el.setAttribute(STATE_ATTR, "loading");
+		try {
+			await mountEmbed(task, view);
+		} finally {
+			view.embedsReserved = Math.max(0, (view.embedsReserved ?? 0) - 1);
+		}
+	}
+}
+
+/** One marker: read the app (or take the fence body), then mount it in a frame. */
+async function mountEmbed(task, view) {
+	const inline = task.kind === "inline";
+	const name0 = inline ? "Inline app" : task.slug;
+	task.el.innerHTML = frameHtml({ slug: task.slug, name: name0, inline });
+	const body = task.el.querySelector(".md-app-body");
+	task.el.setAttribute(STATE_ATTR, "mounted");
+	let html = task.html;
+	let info = null;
+	if (!inline) {
+		try {
+			html = await readAppFile(task.slug, "index.html", APP_HTML_MAX);
+			info = infoFromTitle(task.slug, titleOf(html), 0, 0);
+			const man = await readAppFile(task.slug, "manifest.json", 64 * 1024, { optional: true }).catch(() => null);
+			if (man) {
+				try {
+					Object.assign(info, sanitizeManifest(JSON.parse(man), task.slug, titleOf(html)));
+				} catch {
+					/* a broken manifest is not an error: the title named it */
+				}
+			}
+		} catch (e) {
+			failEmbed(task, { what: `~/apps/${task.slug}`, message: e?.message || String(e), slug: task.slug });
+			return;
+		}
+	}
+	if (!body?.isConnected) return; // the view went away while we read the app
+	// The frame's header gains the app's real name (and the app's own <title> is
+	// not transplanted — planApp keeps only <body>).
+	if (info) task.el.querySelector(".md-app-name").textContent = info.name;
+	const mountId = `${view.id}#${task.id}-${++embedSeq}`;
+	let bridge;
+	try {
+		bridge = createBridge({
+			exec: (file, args, opts) => kernel.exec(file, args, opts),
+			// An app embedded from a reply is not on the disk; the guest home is
+			// what a person's own shell starts in, so relative paths still mean
+			// what they look like.
+			appDir: inline ? "/home/user" : appDir(task.slug),
+			onWrite: () => scheduleSync(),
+		});
+	} catch (e) {
+		failEmbed(task, { what: inline ? "inline app" : `~/apps/${task.slug}`, message: e?.message || String(e), slug: inline ? "" : task.slug });
+		return;
+	}
+	const mounted = mountApp(planApp(html, inline ? `embed-${embedSeq}` : task.slug), {
+		slug: inline ? `embed-${embedSeq}` : task.slug,
+		root: body,
+		head: document.head,
+		binding: bridge,
+		mountId,
+	});
+	syncBayangGlobal();
+	view.embeds.set(mountId, { bridge, mounted, el: task.el });
+	mounted.ready.then(() => {
+		if (!view.embeds.has(mountId)) return; // torn down before its scripts settled
+		const f = mounted.failed;
+		if (!f) return;
+		const p = document.createElement("p");
+		p.className = "md-app-fail-line";
+		p.textContent = `The app's ${f.kind} script failed: ${f.message}`;
+		body.append(p);
+	});
+}
+
+let embedSeq = 0;
+
+/** Replace a marker with the failure box: the app never loaded, and says why. */
+function failEmbed(task, { what, message, slug }) {
+	task.el.setAttribute(STATE_ATTR, "failed");
+	task.el.innerHTML = failureHtml({ slug, what, message });
+}
+
+/**
+ * Tear down every embed a conversation view holds: the app's cleanups in
+ * reverse, its tagged styles and wrapper, and its bridge.
+ *
+ * A view that is hidden but kept — a running turn's, which must keep its
+ * transcript — is a view whose apps would otherwise still be live: a timer
+ * still firing, a shell still running, a listener still attached, in a
+ * conversation nobody is looking at. So the markup left behind is the marker
+ * with its frame still drawn but its body emptied: coming back to the view
+ * replays it (or re-renders the step), which mounts the app freshly.
+ */
+function clearEmbeds(view) {
+	if (!view?.embeds?.size) return;
+	for (const [id, e] of [...view.embeds]) {
+		view.embeds.delete(id);
+		try {
+			e.bridge?.dispose?.(); // the app's onCleanup callbacks, in reverse
+		} catch (err) {
+			console.warn("embedded app cleanup failed", err);
+		}
+		try {
+			e.mounted?.destroy?.(); // tagged styles, the wrapper, the registry entry
+		} catch (err) {
+			console.warn("embedded app teardown failed", err);
+		}
+		// The marker keeps its frame, so the bubble does not reflow under a person
+		// who is reading it; only the body goes, and the state says so.
+		const el = e.el;
+		if (!el?.isConnected) continue;
+		const body = el.querySelector(".md-app-body");
+		if (body) body.replaceChildren();
+		el.setAttribute(STATE_ATTR, "unmounted");
+	}
+	syncBayangGlobal();
+}
+
+/**
+ * Mount whatever a view's frames left unmounted: the other half of
+ * clearEmbeds. Called when a kept view becomes visible again (a switch back to a
+ * running turn) and after a replay, so an app never comes back as an empty
+ * frame. Each frame is reset to a fresh marker first, so the mount is a normal
+ * one — same nonce rules, same cap, same failure box.
+ */
+function remountEmbeds(view) {
+	if (!kernel || !booted || !view) return;
+	const stale = view.el.querySelectorAll(`[${SLOT_ATTR}][${STATE_ATTR}="unmounted"]`);
+	for (const el of stale) {
+		el.setAttribute(STATE_ATTR, PENDING_STATE);
+		const body = el.querySelector(".md-app-body");
+		if (body) body.replaceChildren();
+	}
+	if (stale.length) upgradeEmbeds(view.el, view);
 }
 
 // The nav buttons come from the registry (see NAV below): no per-feature
@@ -2109,6 +2338,18 @@ appsEl.addEventListener("click", (e) => {
 	if (!e.target.closest("[data-app-back]")) return;
 	closeApp();
 	refreshApps();
+});
+// A transcript's "Open in Apps" (the embed frame's header, an over-cap line, a
+// failure box): the same entry point, so an app that is embedded can also be
+// had full screen. The button carries the slug; nothing else is trusted.
+document.addEventListener("click", (e) => {
+	const b = e.target.closest?.("[data-app-open]");
+	if (!b || b.disabled) return;
+	const slug = validSlug(b.getAttribute("data-app-open"));
+	if (!slug || !booted) return;
+	e.preventDefault();
+	if (!isAppsOpen()) openApps();
+	openApp(slug);
 });
 document.addEventListener("keydown", (e) => {
 	if (e.key !== "Escape" || !isAppsOpen()) return;
@@ -2897,6 +3138,10 @@ async function showConvo(id) {
 	if (!view.replayed) {
 		await replayConvo(id, view);
 		view.replayed = true;
+	} else {
+		// A view that was kept while hidden (a running turn) had its apps torn
+		// down on the way out; bring them back now that somebody is looking.
+		remountEmbeds(view);
 	}
 	if (!view.el.children.length) view.el.appendChild(emptyNode);
 	if (id === convos.active) attnConvos.delete(id);
@@ -2929,6 +3174,10 @@ async function switchConvo(id) {
 		paintComposer();
 		paintStatusForActive();
 	});
+	// A view that is finished goes away entirely; a running turn's is kept, so
+	// its transcript keeps streaming into it — but its APPS are torn down: they
+	// belong to a conversation nobody is looking at.
+	clearEmbeds(views.get(oldId));
 	dropView(oldId); // finished views are rebuilt by replay next visit; running ones stay
 	if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
 }
@@ -2952,6 +3201,7 @@ async function newConvo() {
 		paintComposer();
 		paintStatusForActive();
 	});
+	clearEmbeds(views.get(oldId));
 	dropView(oldId);
 	if (!window.matchMedia("(pointer: coarse)").matches) promptEl.focus();
 }
@@ -2973,6 +3223,7 @@ async function deleteConvo(id) {
 	if (!convos.list.length) convos.list.push({ id: newConvoId(), title: "", used: false, updated: Date.now() });
 	const v = views.get(id);
 	if (v) {
+		clearEmbeds(v);
 		v.el.remove();
 		views.delete(id);
 	}
@@ -3907,6 +4158,18 @@ if (DEBUG) window.__kelirUi = {
 	resetFlow: () => {
 		activeView().flowEl = null;
 	},
+	// The embed pass (src/apps/embed.ts): a driver can render a reply, wait for
+	// the mounts and read what they did, without a turn.
+	upgradeEmbeds,
+	// The two halves of the keep-hidden-view case: a running turn's view is not
+	// replayed on return, so a driver (and a bug report) needs both by name.
+	clearEmbeds: (view) => clearEmbeds(view ?? activeView()),
+	remountEmbeds: (view) => remountEmbeds(view ?? activeView()),
+	viewFor,
+	embeds: () => activeView().embeds,
+	switchConvo,
+	newConvo,
+	setView: (id) => viewFor(id),
 };
 
 // A returning ?code= (or ?error=) is finished before anything boots: on success

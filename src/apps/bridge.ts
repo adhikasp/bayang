@@ -162,14 +162,20 @@ export function parseList(out: unknown): FileEntry[] {
 /** "12 B" style size for an app to show without its own formatter. */
 export const sizeLabel = (n: number): string => (n < 1000 ? `${n} B` : n < 1000000 ? `${(n / 1000).toFixed(1)} kB` : `${(n / 1000000).toFixed(1)} MB`);
 
+/** An app embedded straight from a reply is not on the disk: its dir is home. */
+export const HOME_DIR = HOME;
+
 export function createBridge({ exec, appDir: dirRaw, onWrite, onCall }: BridgeOptions): Bridge {
 	// An app dir is exactly one segment under the apps root: `..` and a nested
 	// path are refused here rather than resolved, so no bridge can be built for
-	// a directory that is not an app.
+	// a directory that is not an app. The guest home itself is the one other
+	// legal dir, for an app embedded from a reply (```html-app```): it is not
+	// saved anywhere yet, and home is where a person's own shell starts.
 	const raw = String(dirRaw ?? "").replace(/\/+$/, "");
-	const slug = raw === appDir(raw.split("/").filter(Boolean).pop() ?? "") ? validSlug(raw.split("/").filter(Boolean).pop()) : null;
-	if (!slug || raw !== appDir(slug)) throw new Error("createBridge: not an app directory");
-	const dir = appDir(slug);
+	const last = raw.split("/").filter(Boolean).pop() ?? "";
+	const slug = raw === appDir(last) ? validSlug(last) : null;
+	if (raw !== HOME && (!slug || raw !== appDir(slug))) throw new Error("createBridge: not an app directory");
+	const dir = raw === HOME ? HOME : appDir(slug as string);
 	const cleanups: CleanupFn[] = [];
 	let disposed = false;
 

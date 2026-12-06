@@ -23,9 +23,20 @@
 // guest's filesystem itself. Every other scheme, and raw model HTML, stays
 // alt-text only: a pass after DOMPurify drops any <img> that is not inside a
 // renderer-made figure.
+//
+// An app embed is an IMAGE with the `app:` scheme, or a fence:
+//   ![](app:system-info)      /  ```app system-info```
+//   ```html-app ...```        an app that is not saved yet
+// Those become an inert marker (see src/apps/embed.ts), which app.mjs mounts
+// after the bubble is in the transcript. The marker is tagged with a nonce this
+// render made; the pass below removes every marker that does not carry it, so a
+// reply's own HTML cannot mint one. An inline app's HTML never enters the
+// sanitised output at all: it stays in `inlineApps`, keyed by the element.
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
 import { highlightHTML } from "@speed-highlight/core";
+import { INLINE_ATTR, MARKER_CLASS, NONCE_ATTR, SLOT_ATTR, STATE_ATTR, fenceKind, isClosedFence, markerHtml, parseAppHref } from "../apps/embed.ts";
+import { validSlug } from "../apps/model.ts";
 
 /** The Copy button's icon: markup this file owns, never model text. */
 const COPY_ICON = '<svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>';
@@ -384,6 +395,36 @@ export async function upgradeCode(root: ParentNode): Promise<void> {
 
 let marked: Marked | null = null;
 
+/** A per-render nonce, so only markers this render made survive its pass. */
+let renderSeq = 0;
+const newNonce = (): string => `n${++renderSeq}-${Math.random().toString(36).slice(2, 10)}`;
+
+/**
+ * An inline app's HTML, per render: kept here, not in the sanitised DOM. The
+ * marker is inert either way, so a marker copied out of one reply into another
+ * text finds nothing here (its nonce is not in this map) and is reported as
+ * empty rather than run somebody else's HTML.
+ *
+ * Keyed by nonce + id, not by element: the caller does
+ * `body.innerHTML = renderMarkdown(text)`, so the elements app.mjs finally sees
+ * are fresh ones parsed from the string. The nonce rides on the marker
+ * (data-app-nonce) for exactly that lookup; it is unforgeable because it is
+ * random per render and never appears in the model's own text.
+ */
+const inlineApps = new Map<string, string>();
+/** Renders kept: a chat re-renders a bubble at most a few times per visit. */
+const INLINE_RENDERS_KEPT = 24;
+const inlineKey = (nonce: string, id: string): string => `${nonce}#${id}`;
+
+/** What a marker element means to the mount pass: the not-yet-saved kind's HTML. */
+export type EmbeddedApp = { html: string | null };
+export function embedInfo(el: Element): EmbeddedApp | null {
+	if (!el.hasAttribute(SLOT_ATTR)) return null;
+	const nonce = el.getAttribute(NONCE_ATTR) ?? "";
+	const id = el.getAttribute(SLOT_ATTR) ?? "";
+	return { html: nonce && id ? (inlineApps.get(inlineKey(nonce, id)) ?? null) : null };
+}
+
 function getMarked(): Marked {
 	if (marked) return marked;
 	const m = new Marked({
@@ -391,10 +432,25 @@ function getMarked(): Marked {
 		breaks: true,
 		async: false,
 	});
-	// Fenced code keeps the app's own header (language label + Copy button).
+	// Fenced code keeps the app's own header (language label + Copy button),
+	// except the two info strings that mean "this fence is an app".
 	m.use({
 		renderer: {
-			code({ text, lang }) {
+			code({ text, lang, raw }) {
+				const fence = fenceKind(lang);
+				if (fence?.kind === "app") {
+					// An unclosed fence is a live stream: show the code it has, and let
+					// the finished message's own render mount it.
+					if (!isClosedFence(raw)) return codeBlock(text.replace(/\n$/, ""), lang);
+					return fence.slug
+						? markerHtml("app", fence.slug, renderCtx.nonce)
+						: `<p class="md-app-bad">Not an app name: <code>${esc(String(lang || "").trim())}</code></p>`;
+				}
+				if (fence?.kind === "inline") {
+					if (!isClosedFence(raw)) return codeBlock(text, lang);
+					renderCtx.bodies.push(text);
+					return markerHtml("inline", `inline-${renderCtx.bodies.length}`, renderCtx.nonce);
+				}
 				return codeBlock(text.replace(/\n$/, ""), lang);
 			},
 			// Links leave the page, never inherit the opener, and never carry a referrer.
@@ -404,11 +460,15 @@ function getMarked(): Marked {
 				return `<a href="${esc(href)}" target="_blank" rel="noreferrer noopener"${t}>${label}</a>`;
 			},
 			// Markdown images render in the three shapes classifyImageHref
-			// accepts (remote hotlink, data:, guest path). Anything else —
-			// javascript:, file:, a non-image local file — is alt text only,
-			// exactly as before. The alt here is the plain text, not parsed
-			// inline HTML.
+			// accepts (remote hotlink, data:, guest path), plus one more: an
+			// `app:` href is an app embed. Anything else — javascript:, file:, a
+			// non-image local file — is alt text only, exactly as before.
 			image({ href, text, title }) {
+				const slug = parseAppHref(href);
+				if (slug) return markerHtml("app", slug, renderCtx.nonce);
+				if (/^app:/i.test(String(href ?? "").trim())) {
+					return `<p class="md-app-bad">Not an app name: <code>${esc(href)}</code></p>`;
+				}
 				const img = classifyImageHref(href);
 				return img ? imageFigure(img, text || "", title) : esc(text || "");
 			},
@@ -426,6 +486,22 @@ function getMarked(): Marked {
 export function renderMarkdown(text: unknown): string {
 	const src = String(text ?? "").replace(/\r\n/g, "\n");
 	if (!src.trim()) return "";
+	const nonce = newNonce();
+	const box = document.createElement("div");
+	renderInto(src, box, nonce);
+	return box.innerHTML;
+}
+
+/** This render's inline bodies, in fence order: `inline-<n>` -> bodies[n - 1]. */
+const bodies: string[] = [];
+
+/** The render in progress: its nonce (the forgery check) and its inline bodies. */
+const renderCtx = { nonce: "", bodies };
+
+/** One render: parse, sanitise, then the passes that need a DOM. */
+function renderInto(src: string, box: HTMLElement, nonce: string): void {
+	bodies.length = 0;
+	renderCtx.nonce = nonce;
 	const raw = getMarked().parse(src, { async: false }) as string;
 	const clean = purify().sanitize(raw, {
 		ALLOWED_TAGS: [
@@ -494,9 +570,9 @@ export function renderMarkdown(text: unknown): string {
 	// markdown image could have carried, and a raw <img> — which no
 	// markdown image produces — is removed outright.
 	{
-		const box = document.createElement("div");
-		box.innerHTML = clean;
-		for (const img of [...box.querySelectorAll("img")]) {
+		const host = document.createElement("div");
+		host.innerHTML = clean;
+		for (const img of [...host.querySelectorAll("img")]) {
 			const fig = img.closest("figure.md-img");
 			if (!fig) {
 				img.remove();
@@ -512,19 +588,60 @@ export function renderMarkdown(text: unknown): string {
 				if (cls?.kind === "local" || !cls) img.remove();
 			}
 		}
+		// App markers are the renderer's too. A marker without THIS render's
+		// nonce was written by the model as raw HTML, and is removed: markdown
+		// cannot mint one any other way. The nonce stays on the element (the
+		// caller serialises the HTML, so the mount pass needs it to find an
+		// inline app's body), and an ordinary slug embed carries no payload at
+		// all, so it needs nothing beyond its name.
+		const kept: Element[] = [];
+		for (const el of [...host.querySelectorAll(`[${SLOT_ATTR}]`)]) {
+			if (el.getAttribute(NONCE_ATTR) !== nonce) {
+				el.remove();
+				continue;
+			}
+			for (const attr of [INLINE_ATTR, STATE_ATTR]) el.removeAttribute(attr);
+			const id = el.getAttribute(SLOT_ATTR) ?? "";
+			const inline = /^inline-(\d+)$/.exec(id);
+			if (inline) {
+				const html = bodies[Number(inline[1]) - 1] ?? "";
+				if (!html) {
+					el.remove();
+					continue;
+				}
+				el.setAttribute(INLINE_ATTR, "1");
+				inlineApps.set(inlineKey(nonce, id), html);
+			} else if (!validSlug(id)) {
+				el.remove();
+				continue;
+			}
+			el.classList.add(MARKER_CLASS);
+			el.setAttribute(STATE_ATTR, "pending");
+			kept.push(el);
+		}
+		while (inlineApps.size > INLINE_RENDERS_KEPT * 4) inlineApps.delete(inlineApps.keys().next().value as string);
+		// A marker that a paragraph wrapped (the image form is inline markdown)
+		// is lifted out, so the frame is a block of the bubble and not a line
+		// inside a paragraph.
+		for (const el of kept) {
+			const p = el.parentElement;
+			if (!p || p === host || p.tagName !== "P" || p.childNodes.length !== 1) continue;
+			p.replaceWith(el);
+		}
 		// Tables get the `.tbl` scroll container: cells wrap (see
 		// style.css), so only a genuinely wide table (many columns)
 		// overflows, and then it scrolls inside its own box instead of
 		// widening the transcript.
-		for (const table of [...box.querySelectorAll("table")]) {
+		for (const table of [...host.querySelectorAll("table")]) {
 			if (table.parentElement?.classList.contains("tbl")) continue;
 			const wrap = document.createElement("div");
 			wrap.className = "tbl";
 			table.replaceWith(wrap);
 			wrap.append(table);
 		}
-		if (!box.innerHTML.includes('class="copy"')) return box.innerHTML;
-		for (const b of box.querySelectorAll(".copy")) b.insertAdjacentHTML("afterbegin", COPY_ICON);
-		return box.innerHTML;
+		if (host.innerHTML.includes('class="copy"')) {
+			for (const b of host.querySelectorAll(".copy")) b.insertAdjacentHTML("afterbegin", COPY_ICON);
+		}
+		box.innerHTML = host.innerHTML;
 	}
 }
