@@ -3744,7 +3744,7 @@ body.view-apps .pane > footer {
 	height: 22px;
 }
 .cm-log {
-	padding: 14px;
+	padding: 14px 14px 20px;
 	min-height: 330px;
 	gap: 10px;
 }
@@ -3762,6 +3762,10 @@ body.view-apps .pane > footer {
 .cm-log .call .title {
 	font-family: var(--mono);
 	font-size: 12px;
+}
+.cm-log .call pre.output {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 .cm-box {
 	margin: 0 14px 14px;
