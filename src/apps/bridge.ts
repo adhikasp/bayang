@@ -202,7 +202,7 @@ export function createBridge({ exec, appDir: dirRaw, onWrite, onCall }: BridgeOp
 		} catch (e) {
 			rec = { ...rec, ms: Date.now() - t0, code: null, ok: false };
 			if (aborted(e) || signal.aborted) {
-				throw new Error(`${kind} timed out after ${Math.round(timeout / 1000)}s (the command was killed)`);
+				throw new Error(`${kind} timed out after ${timeout < 1000 ? `${timeout} ms` : `${Math.round(timeout / 1000)}s`} (the command was killed)`);
 			}
 			if (/ENOBUFS|maxBuffer/i.test(errText(e))) {
 				throw new Error(

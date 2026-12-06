@@ -3331,8 +3331,11 @@ body.view-apps .drawer {
 	   matches bayang without knowing it. */
 	color: var(--text);
 }
+/* No forced height: an app that wants the viewport asks for it in its own
+   scoped CSS. A grid child stretched to 100% would spread its rows, which is
+   not what a small form wants. */
 .app-root > div[data-app-root] {
-	min-height: 100%;
+	display: block;
 }
 .app-root input,
 .app-root select,

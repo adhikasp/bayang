@@ -12,6 +12,7 @@
 			"tests/**",
 			"test/apps-*.mjs",
 			"test/apps.mjs",
+			"test/apps-dogfood*.mjs",
 			"test/mock-turn.mjs",
 			"test/*.test.mjs",
 			"*.ts",
