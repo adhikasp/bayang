@@ -5,7 +5,17 @@
 // runs outside the page, and there is no server: this is all static files. The
 // OpenRouter key (or the choice of the on-device model) and the network choice
 // live in the browser (settings dialog).
-import { createKernel, NetStack, resetDataDisk } from "./vm/web.mjs";
+import { loadVm } from "./kernel/vm.ts";
+import { esc, renderMarkdown } from "./chat/markdown.ts";
+import { initialState, parseLine, reduce, splitLines } from "./chat/events.ts";
+import { icon } from "./ui/icon.ts";
+
+// The kernel SDK is loaded at runtime (dist/vm/, verbatim: see kernel/vm.ts).
+let createKernel, NetStack, resetDataDisk;
+async function vmReady() {
+	if (createKernel) return;
+	({ createKernel, NetStack, resetDataDisk } = await loadVm());
+}
 import { fetchBackend } from "./net-fetch.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -199,6 +209,7 @@ function acquireMachineLock(id) {
 	});
 }
 async function removeMachineDisks(m) {
+	await vmReady();
 	// Forget the disk in both backends; only the backend matching the
 	// machine's network mode is allowed to fail the operation.
 	const primary = m.net === "custom" && m.provider !== "local" ? "opfs" : "idb";
@@ -1035,7 +1046,6 @@ $("machine-new").addEventListener("click", () => {
 $("machine-mem").innerHTML = machineOptions(2048, "mem");
 $("machine-cpus").innerHTML = machineOptions(1, "cpus");
 
-const icon = (name, cls = "") => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 let toastTimer = null;
 function toast(msg) {
@@ -1093,179 +1103,6 @@ syncViewport();
 function scrollDown(force = false) {
 	const m = $("main");
 	if (force || atBottom()) m.scrollTop = m.scrollHeight;
-}
-
-// ---- markdown ------------------------------------------------------------
-// Small, safe subset rendered for the agent: fenced code (with a copy button
-// and a language label), headings, bullet/numbered lists, blockquotes, rules,
-// tables, bold/italic/strikethrough, inline code and http(s) links. HTML is
-// escaped first, so nothing the model prints can become markup.
-function esc(s) {
-	return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
-function inline(s) {
-	// s is already escaped; protect code spans while the other rules run.
-	const codes = [];
-	s = s.replace(/`([^`]+)`/g, (_, c) => {
-		codes.push(c);
-		return `\u0000${codes.length - 1}\u0000`;
-	});
-	s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
-	s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-	s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
-	s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
-	s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
-	return s;
-}
-
-// A deliberately small highlighter: comments, strings, numbers, keywords and
-// shell variables, for the languages an agent actually prints in a terminal.
-const KW = {
-	sh: "if then else elif fi for while until do done case esac in function return export local readonly echo cd test exit set unset source alias trap shift break continue",
-	py: "def class import from as return if elif else for while in not and or is None True False try except finally with lambda yield pass raise global nonlocal async await break continue print",
-	js: "const let var function return if else for while do switch case break continue new class extends import export from default async await try catch finally throw typeof instanceof in of null undefined true false this void",
-	rs: "fn let mut pub struct enum impl trait use mod match if else for while loop return self Self true false const static ref move async await where as in unsafe",
-	c: "int char long short unsigned signed float double void struct enum typedef static const extern return if else for while do switch case break continue sizeof NULL include define",
-	go: "func package import var const type struct interface map chan return if else for range switch case break continue go defer select nil true false",
-	conf: "true false null yes no on off",
-};
-const LANG = { sh: "sh", bash: "sh", zsh: "sh", shell: "sh", console: "sh", dockerfile: "sh", python: "py", py: "py", javascript: "js", js: "js", mjs: "js", ts: "js", typescript: "js", jsx: "js", tsx: "js", json: "conf", jsonc: "conf", toml: "conf", yaml: "conf", yml: "conf", ini: "conf", rust: "rs", rs: "rs", c: "c", cpp: "c", "c++": "c", h: "c", java: "c", go: "go" };
-const kwSets = Object.fromEntries(Object.entries(KW).map(([k, v]) => [k, new Set(v.split(" "))]));
-const hlCache = {};
-function hlRegex(kind) {
-	if (hlCache[kind]) return hlCache[kind];
-	const cmt = kind === "sh" || kind === "py" || kind === "conf" ? "(?<![\\w$\\{])#[^\\n]*" : "\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/";
-	const str = `"(?:\\\\.|[^"\\\\\\n])*"|'(?:\\\\.|[^'\\\\\\n])*'|\`(?:\\\\.|[^\`\\\\])*\``;
-	const vr = kind === "sh" ? "\\$\\{[^}\\n]*\\}|\\$[A-Za-z_]\\w*|\\$[0-9@#?!*$-]" : "(?!)";
-	return (hlCache[kind] = new RegExp(`(${cmt})|(${str})|(${vr})|(\\b\\d+(?:\\.\\d+)?\\b)|([A-Za-z_][\\w-]*)`, "g"));
-}
-function highlight(code, lang) {
-	const kind = LANG[String(lang || "").toLowerCase()];
-	if (!kind || code.length > 20000) return esc(code);
-	const kws = kwSets[kind];
-	const re = hlRegex(kind);
-	re.lastIndex = 0;
-	let out = "", last = 0, m;
-	while ((m = re.exec(code))) {
-		out += esc(code.slice(last, m.index));
-		const t = m[0];
-		const cls = m[1] ? "c" : m[2] ? "s" : m[3] ? "v" : m[4] ? "n" : kws.has(t) ? "k" : "";
-		out += cls ? `<span class="tok-${cls}">${esc(t)}</span>` : esc(t);
-		last = m.index + t.length;
-		if (t.length === 0) re.lastIndex++;
-	}
-	return out + esc(code.slice(last));
-}
-
-function codeBlock(body, lang) {
-	const label = `<span>${esc(lang || "text")}</span>`;
-	return `<div class="code"><div class="code-head">${label}<button class="copy" type="button" data-code="${esc(body)}">${icon("copy")}<span>Copy</span></button></div><pre>${highlight(body, lang)}</pre></div>`;
-}
-
-function renderMarkdown(text) {
-	text = String(text || "").replace(/\r\n/g, "\n");
-	const out = [];
-	const fences = text.split(/^```/m);
-	for (let i = 0; i < fences.length; i++) {
-		if (i % 2 === 1) {
-			// opening fence: first line may be a language tag
-			const nl = fences[i].indexOf("\n");
-			const tag = (nl >= 0 ? fences[i].slice(0, nl) : fences[i]).trim();
-			const body = nl >= 0 ? fences[i].slice(nl + 1) : "";
-			out.push(codeBlock(body.replace(/\n$/, ""), tag));
-			continue;
-		}
-		out.push(renderProse(fences[i]));
-	}
-	return out.join("");
-}
-
-function renderProse(src) {
-	const lines = src.split("\n");
-	const html = [];
-	let list = null; // { tag, items: [] }
-	let para = [];
-	let quote = [];
-	const flushPara = () => {
-		if (para.length) {
-			html.push(`<p>${para.map(inline).join("<br>")}</p>`);
-			para = [];
-		}
-	};
-	const flushQuote = () => {
-		if (quote.length) {
-			html.push(`<blockquote>${quote.map(inline).join("<br>")}</blockquote>`);
-			quote = [];
-		}
-	};
-	const flushList = () => {
-		if (list) {
-			html.push(`<${list.tag}>${list.items.map((it) => `<li>${inline(it)}</li>`).join("")}</${list.tag}>`);
-			list = null;
-		}
-	};
-	const flushAll = () => { flushPara(); flushQuote(); flushList(); };
-
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i].replace(/\s+$/, "");
-		if (!line.trim()) {
-			flushAll();
-			continue;
-		}
-		let m;
-		if ((m = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/))) {
-			flushAll();
-			const n = m[1].length;
-			html.push(`<h${n}>${inline(m[2])}</h${n}>`);
-			continue;
-		}
-		if (/^\s{0,3}([-*_])\1{2,}\s*$/.test(line)) {
-			flushAll();
-			html.push("<hr>");
-			continue;
-		}
-		if ((m = line.match(/^\s{0,3}>\s?(.*)$/))) {
-			flushPara(); flushList();
-			quote.push(m[1]);
-			continue;
-		}
-		flushQuote();
-		if ((m = line.match(/^\s*([-*+])\s+(.*)$/)) || (m = line.match(/^\s*(\d{1,3})[.)]\s+(.*)$/))) {
-			flushPara();
-			const ordered = /^\d/.test(m[1]);
-			const tag = ordered ? "ol" : "ul";
-			if (!list || list.tag !== tag) {
-				flushList();
-				list = { tag, items: [] };
-			}
-			list.items.push(m[2]);
-			continue;
-		}
-		// table: a pipe row directly above a separator row
-		if (line.includes("|") && /^\s*\|?[\s:|-]{3,}\|?\s*$/.test(lines[i + 1] || "")) {
-			flushAll();
-			const cells = (l) => l.replace(/^\s*\||\|\s*$/g, "").split("|").map((c) => c.trim());
-			const head = cells(line);
-			const rows = [];
-			let j = i + 2;
-			while (j < lines.length && lines[j].includes("|") && lines[j].trim()) {
-				rows.push(cells(lines[j]));
-				j++;
-			}
-			html.push(
-				`<div class="tbl"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${rows
-					.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`)
-					.join("")}</tbody></table></div>`,
-			);
-			i = j - 1;
-			continue;
-		}
-		flushList();
-		para.push(line);
-	}
-	flushAll();
-	return html.join("");
 }
 
 // ---- chat rendering ------------------------------------------------------
@@ -1464,98 +1301,63 @@ async function setupGuest() {
 	} catch {}
 }
 
-// ---- event log -> chat (live turn and replay share it) ---------------------
+// ---- event log -> chat (live turn and replay share one reducer) -----------
+// What an event *means* lives in chat/events.ts (pure, unit-tested); this only
+// writes the actions into the DOM, in order.
 function createRenderer({ live = true } = {}) {
-	const r = { failed: false };
-	let agentBody = null; // the text element of the current step
-	let spokeInTurn = false; // the turn's first agent bubble carries the label
-	r.handle = (line) => {
-		line = line.trim();
-		if (!line) return;
-		let ev;
-		try {
-			ev = JSON.parse(line);
-		} catch {
-			return;
-		}
-		switch (ev.type) {
+	let state = initialState();
+	const r = { get failed() { return state.failed; }, set failed(v) { state = { ...state, failed: v }; }, handle };
+	function handle(line) {
+		const ev = parseLine(line);
+		if (!ev) return;
+		const out = reduce(state, ev, { live });
+		state = out.state;
+		for (const a of out.actions) applyAction(a);
+	}
+	function applyAction(a) {
+		switch (a.kind) {
 			case "user":
-				if (!live && ev.text) { addMessage("user", ev.text); turnFlow = null; currentCallEls = new Map(); spokeInTurn = false; agentBody = null; }
+				addMessage("user", a.text);
+				turnFlow = null;
+				currentCallEls = new Map();
 				break;
-			case "session_started":
-				if (live) setStatus(`working · ${String(ev.model || "").split("/").pop()}`, "", "working");
+			case "status":
+				setStatus(`working · ${a.model}`, "", "working");
 				break;
-			case "step_started": {
-				// The model a request actually went to: the chat remembers it so the next
-				// turn asks for the same one instead of restarting the chat.
+			case "pin": {
 				const cur = convoById(convos.active);
-				if (ev.model && cur && (cur.model !== ev.model || cur.provider !== (ev.provider || cfg.provider))) {
-					cur.model = ev.model;
-					cur.provider = ev.provider || cfg.provider;
+				if (!cur) break;
+				const provider = a.provider || cfg.provider;
+				if (cur.model !== a.model || cur.provider !== provider) {
+					cur.model = a.model;
+					cur.provider = provider;
 					saveConvos();
 				}
 				break;
 			}
-			case "assistant": {
-				// One bubble per step, in order: earlier steps' text stays above
-				// the tool calls they produced, then the next step writes below them.
-				if (ev.text) {
-					agentBody = addMessage("agent", ev.text, { unlabeled: spokeInTurn });
-					spokeInTurn = true;
-				} else {
-					agentBody = null;
-				}
-				for (const tc of ev.tool_calls || []) {
-					const input = tc.args || (() => {
-						try { return JSON.parse(tc.function?.arguments || "{}"); } catch { return {}; }
-					})();
-					const el = addCall({ name: tc.name || tc.function?.name, input });
-					currentCallEls.set(tc.id, el);
-				}
+			case "agent":
+				addMessage("agent", a.text, { unlabeled: a.unlabeled });
+				break;
+			case "call":
+				currentCallEls.set(a.id, addCall(a.info));
+				break;
+			case "call-info": {
+				const existing = currentCallEls.get(a.id);
+				if (existing) updateCall(existing, a.info);
+				else currentCallEls.set(a.id, addCall(a.info));
 				break;
 			}
-			case "call_started": {
-				if (ev.kind !== "tool" && ev.kind !== "mcp") break;
-				const existing = currentCallEls.get(ev.id);
-				if (existing) {
-					updateCall(existing, ev.info);
-					break;
-				}
-				const el = addCall(ev.info || {});
-				currentCallEls.set(ev.id, el);
+			case "call-settled":
+				settleCall(currentCallEls.get(a.id), { exit_code: a.exitCode, result: a.result });
 				break;
-			}
-			case "call_settled": {
-				if (ev.kind && ev.kind !== "tool" && ev.kind !== "mcp") break;
-				settleCall(currentCallEls.get(ev.id), ev);
-				break;
-			}
-			case "error":
-				addNote(`error: ${ev.message}${ev.status ? ` (${ev.status})` : ""}`, "err");
-				r.failed = true;
-				break;
-			case "turn_ended": {
-				const final = ev.final_text || "";
-				// `final_text` repeats the last step's text, which is already its own bubble.
-				if (final && (agentBody?._raw || "").trim() !== final.trim()) {
-					addMessage("agent", final, { unlabeled: spokeInTurn });
-					spokeInTurn = true;
-				}
-				if (ev.outcome !== "done") {
-					addNote(`turn ${ev.outcome}${ev.reason ? ` (${ev.reason})` : ""}`, ev.outcome === "paused" ? "" : "err");
-				}
-				break;
-			}
-			case "result": {
-				if (ev.error) addNote("kelir: " + ev.error, "err");
-				break;
-			}
-			default:
+			case "note":
+				addNote(a.text, a.cls);
 				break;
 		}
-	};
+	}
 	return r;
 }
+
 
 // ---- one turn ------------------------------------------------------------
 async function runTurn(text) {
@@ -1645,22 +1447,19 @@ async function runTurn(text) {
 
 		const decoder = new TextDecoder();
 		let buf = "";
-		const handleLine = renderer.handle;
 		const pump = async (stream) => {
 			const reader = stream.getReader();
 			for (;;) {
 				const { value, done } = await reader.read();
 				if (done) break;
-				buf += decoder.decode(value, { stream: true });
-				let i;
-				while ((i = buf.indexOf("\n")) >= 0) {
-					const line = buf.slice(0, i);
-					buf = buf.slice(i + 1);
-					handleLine(line);
+				const r = splitLines(buf, decoder.decode(value, { stream: true }));
+				buf = r.rest;
+				for (const line of r.lines) {
+					renderer.handle(line);
 					syncTyping();
 				}
 			}
-			if (buf.trim()) handleLine(buf);
+			if (buf.trim()) renderer.handle(buf);
 		};
 
 		proc.stderr.pipeTo(new WritableStream({ write(b) {
@@ -2437,6 +2236,7 @@ window.__kelirPwa = {
 
 // ---- boot ----------------------------------------------------------------
 async function main() {
+	await vmReady();
 	// A deliberate switch sets a one-shot boot flag: skip the picker this once
 	// (the picker would otherwise win again merely because machines.length > 1).
 	let bootRequested = false;

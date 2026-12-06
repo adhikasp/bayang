@@ -1,6 +1,6 @@
-// Unit test for public/net-fetch.mjs with a fake fetch (no network).  node test/net-fetch.test.mjs
+// Unit test for src/net-fetch.mjs with a fake fetch (no network).  node test/net-fetch.test.mjs
 import assert from "node:assert/strict";
-import { fetchBackend } from "../public/net-fetch.mjs";
+import { fetchBackend } from "../src/net-fetch.mjs";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
