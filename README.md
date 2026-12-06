@@ -242,6 +242,15 @@ the guest talks to the provider, so a person's copy would be overwritten anyway.
 They are a browser setting, not a sandbox: the value is in `localStorage` and the
 agent can `echo` it, so give the agent a token scoped to what it should do.
 
+## About (Settings → About)
+
+A read-only tab that says what bayang is and where it came from, with links to
+this repo ([`adhikasp/bayang`](https://github.com/adhikasp/bayang)), the agent
+that runs in the guest ([`adhikasp/kelir`](https://github.com/adhikasp/kelir))
+and the post that explains the idea ([*Bayang: a discardable agent runtime in
+your browser*](https://adhikasp.id/posts/bayang-discardable-agent-runtime-in-your-browser/)).
+Nothing there is saved, so the tab hides Save & restart.
+
 ## Serve
 
 ```bash

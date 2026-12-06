@@ -15,7 +15,7 @@ for (const [n, o] of [
 	await p.waitForFunction(() => document.querySelector("#status")?.className === "ok", { timeout: 120000 });
 	await p.click("#settings-btn");
 	await p.waitForTimeout(400);
-	for (const t of ["model", "network", "machine"]) {
+	for (const t of ["model", "network", "machine", "env", "about"]) {
 		await p.click(`#set-nav [data-tab=${t}]`);
 		await p.waitForTimeout(250);
 		await p.screenshot({ path: `${OUT}/settings-${n}-${t}.png` });
