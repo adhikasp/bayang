@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { esc, highlight, renderMarkdown, upgradeCode } from "./markdown.ts";
+import { classifyImageHref, esc, highlight, renderMarkdown, sniffImageMime, upgradeCode, upgradeImages } from "./markdown.ts";
 
 describe("esc", () => {
 	it("escapes every html-significant character", () => {
@@ -75,10 +75,75 @@ describe("renderMarkdown", () => {
 		expect(html).toContain("&lt;b&gt;");
 	});
 
-	it("does not load a remote image the model prints", () => {
-		const html = renderMarkdown("![x](https://evil.example/pixel.gif)");
-		expect(html).not.toContain("<img");
-		expect(html).not.toContain("evil.example/pixel.gif");
+	it("renders a hotlinked remote image, lazy and referrer-free", () => {
+		const html = renderMarkdown("![chart](https://example.com/chart.png?size=2)");
+		const host = document.createElement("div");
+		// The src is a URL the test never fetches.
+		host.innerHTML = html.replace("https://example.com/chart.png?size=2", "about:blank");
+		const img = host.querySelector("img") as HTMLImageElement;
+		expect(img).not.toBeNull();
+		expect(img.getAttribute("alt")).toBe("chart");
+		expect(img.getAttribute("loading")).toBe("lazy");
+		expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
+		expect(img.closest("figure.md-img")).not.toBeNull();
+		expect(html).toContain('href="https://example.com/chart.png?size=2"');
+		expect(html).toContain("example.com/chart.png");
+	});
+
+	it("renders an inline data: image", () => {
+		const png = "data:image/png;base64,iVBORw0KGgo=";
+		const html = renderMarkdown(`![dot](${png})`);
+		expect(html).toContain('src="data:image/png;base64,iVBORw0KGgo="');
+		expect(html).not.toContain("<a ");
+	});
+
+	it("renders a guest-local image as a caption until the loader answers", () => {
+		const html = renderMarkdown("![shot](/home/user/uploads/shot.png)");
+		expect(html).toContain('data-guest-src="/home/user/uploads/shot.png"');
+		expect(html).toContain("<figcaption>/home/user/uploads/shot.png</figcaption>");
+		const host = document.createElement("div");
+		host.innerHTML = html;
+		expect(host.querySelector("img")?.getAttribute("src")).toBeNull();
+	});
+
+	it("rejects image schemes and non-image files to alt text", () => {
+		for (const src of ["javascript:alert(1)", "file:///etc/passwd.png", "blob:https://x/1", "shot.txt", "../secret.key"]) {
+			expect(renderMarkdown(`![nope](${src})`), src).not.toContain("<img");
+		}
+	});
+
+	it("escapes image alt, title and href", () => {
+		const html = renderMarkdown('![a"b](https://e.example/x.png "t<t")');
+		const host = document.createElement("div");
+		host.innerHTML = html;
+		const img = host.querySelector("img") as HTMLImageElement;
+		expect(img.getAttribute("alt")).toBe('a"b');
+		expect(img.getAttribute("title")).toBe("t<t");
+		expect(host.querySelectorAll("img").length).toBe(1);
+	});
+
+	it("keeps a raw html <img> dead even though markdown images render", () => {
+		const html = renderMarkdown('<img src="https://evil.example/x.png" onerror="alert(1)">');
+		const host = document.createElement("div");
+		host.innerHTML = html;
+		expect(host.querySelector("img")).toBeNull();
+		expect(html).not.toContain("evil.example");
+	});
+
+	it("re-validates a forged figure instead of trusting its src", () => {
+		// Raw HTML that mimics a renderer-made figure: javascript: is refused,
+		// an unnormalised guest path is normalised away, and a forged remote
+		// src only ever gets what a real markdown image could carry.
+		const html = renderMarkdown(
+			'<figure class="md-img"><img src="javascript:alert(1)" onerror="alert(1)"></figure>' +
+				'<figure class="md-img is-local"><img data-guest-src="uploads/../shot.png"></figure>' +
+				'<figure class="md-img"><img src="https://e.example/ok.png"></figure>',
+		);
+		const host = document.createElement("div");
+		host.innerHTML = html;
+		const srcs = [...host.querySelectorAll("img")].map((i) => i.getAttribute("src"));
+		expect(srcs).toEqual(["https://e.example/ok.png"]);
+		expect(html).not.toContain("alert");
 	});
 
 	it("survives an empty or nullish message", () => {
@@ -148,5 +213,151 @@ describe("upgradeCode", () => {
 		const host = document.createElement("div");
 		host.innerHTML = renderMarkdown("just prose");
 		await expect(upgradeCode(host)).resolves.toBeUndefined();
+	});
+});
+
+describe("classifyImageHref", () => {
+	it("hotlinks http and https, with or without a file extension", () => {
+		expect(classifyImageHref("https://e.example/a/b")?.kind).toBe("remote");
+		expect(classifyImageHref("http://e.example/a.png?x=1")?.kind).toBe("remote");
+		expect(classifyImageHref("//e.example/a.png")).toEqual({ kind: "remote", src: "https://e.example/a.png" });
+	});
+
+	it("normalises guest paths against the guest home", () => {
+		expect(classifyImageHref("uploads/shot.png")).toEqual({ kind: "local", path: "/home/user/uploads/shot.png" });
+		expect(classifyImageHref("./uploads/../shot.jpg")?.path).toBe("/home/user/shot.jpg");
+		expect(classifyImageHref("../shot.png")?.path).toBe("/home/shot.png");
+		expect(classifyImageHref("~/pics/a.JPEG")?.path).toBe("/home/user/pics/a.JPEG");
+		expect(classifyImageHref("/tmp/x.webp?v=2#f")?.path).toBe("/tmp/x.webp");
+		expect(classifyImageHref("my%20shot.png")?.path).toBe("/home/user/my shot.png");
+	});
+
+	it("accepts only base64 data:image payloads", () => {
+		expect(classifyImageHref("data:image/gif;base64,R0lGODlh")?.kind).toBe("data");
+		expect(classifyImageHref("data:image/svg+xml;base64,PHN2Zz4=")?.kind).toBe("data");
+		expect(classifyImageHref("data:text/html;base64,PHNjcmlwdD4=")).toBeNull();
+		expect(classifyImageHref("data:image/png,<script>")).toBeNull();
+	});
+
+	it("rejects other schemes, credentials, backslashes and non-images", () => {
+		for (const bad of [
+			"javascript:alert(1)",
+			"file:///home/user/shot.png",
+			"blob:https://e.example/1",
+			"https://user:pass@e.example/a.png",
+			"C:\\\\shot.png",
+			"uploads/shot",
+			"",
+			null,
+			undefined,
+		]) {
+			expect(classifyImageHref(bad), String(bad)).toBeNull();
+		}
+	});
+});
+
+describe("sniffImageMime", () => {
+	const bytes = (s: string) => new TextEncoder().encode(s);
+
+	it("sniffs the raster formats by magic bytes", () => {
+		expect(sniffImageMime(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]))).toBe("image/png");
+		expect(sniffImageMime(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe("image/jpeg");
+		expect(sniffImageMime(bytes("GIF89a"))).toBe("image/gif");
+		expect(sniffImageMime(bytes("RIFFxxxxWEBP"))).toBe("image/webp");
+		expect(sniffImageMime(bytes("BMxxxx"))).toBe("image/bmp");
+	});
+
+	it("accepts a quiet SVG and refuses a scripted one", () => {
+		expect(sniffImageMime(bytes('<svg xmlns="http://www.w3.org/2000/svg"></svg>'))).toBe("image/svg+xml");
+		expect(sniffImageMime(bytes('<svg onload="alert(1)"></svg>'))).toBeNull();
+		expect(sniffImageMime(bytes("<svg><script>alert(1)</script></svg>"))).toBeNull();
+	});
+
+	it("refuses text dressed as an image, and empties", () => {
+		expect(sniffImageMime(bytes("hello, definitely not a png"))).toBeNull();
+		expect(sniffImageMime(new Uint8Array(0))).toBeNull();
+		expect(sniffImageMime(null)).toBeNull();
+	});
+});
+
+describe("upgradeImages", () => {
+	const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+	const opts = (load: (p: string) => Promise<Uint8Array | null>) => {
+		let n = 0;
+		return {
+			loadGuestImage: load,
+			cacheKey: "test-machine",
+			createObjectURL: () => `blob:test-${++n}`,
+			revokeObjectURL: () => {},
+		};
+	};
+
+	it("swaps a local figure for a blob URL once the guest answers", async () => {
+		const host = document.createElement("div");
+		host.innerHTML = renderMarkdown("![s](uploads/shot.png)");
+		const seen: string[] = [];
+		await upgradeImages(
+			host,
+			opts(async (p) => {
+				seen.push(p);
+				return PNG;
+			}),
+		);
+		const img = host.querySelector("img") as HTMLImageElement;
+		expect(seen).toEqual(["/home/user/uploads/shot.png"]);
+		expect(img.getAttribute("src")).toMatch(/^blob:test-/);
+		expect(host.querySelector("figure")?.classList.contains("is-broken")).toBe(false);
+	});
+
+	it("marks a missing or non-image guest file broken, caption intact", async () => {
+		for (const body of [null, new TextEncoder().encode("not a picture")]) {
+			const host = document.createElement("div");
+			host.innerHTML = renderMarkdown("![s](missing.png)");
+			await upgradeImages(
+				host,
+				opts(async () => body),
+			);
+			expect(host.querySelector("img")?.getAttribute("src")).toBeNull();
+			expect(host.querySelector("figure")?.classList.contains("is-broken")).toBe(true);
+			expect(host.querySelector("figcaption")?.textContent).toContain("missing.png");
+		}
+	});
+
+	it("without a loader leaves the caption and stays retryable", async () => {
+		const host = document.createElement("div");
+		host.innerHTML = renderMarkdown("![s](uploads/later.png)");
+		await upgradeImages(host, {});
+		await upgradeImages(
+			host,
+			opts(async () => PNG),
+		);
+		expect(host.querySelector("img")?.getAttribute("src")).toMatch(/^blob:test-/);
+	});
+
+	it("loads a path referenced twice only once", async () => {
+		let calls = 0;
+		const host = document.createElement("div");
+		host.innerHTML = renderMarkdown("![a](dedupe.png) ![b](dedupe.png)");
+		await upgradeImages(
+			host,
+			opts(async () => {
+				calls++;
+				return PNG;
+			}),
+		);
+		expect(calls).toBe(1);
+		const srcs = [...host.querySelectorAll("img")].map((i) => i.getAttribute("src"));
+		expect(srcs[0]).toBe(srcs[1]);
+	});
+
+	it("does nothing when there is no image", async () => {
+		const host = document.createElement("div");
+		host.innerHTML = renderMarkdown("just prose");
+		await expect(
+			upgradeImages(
+				host,
+				opts(async () => PNG),
+			),
+		).resolves.toBeUndefined();
 	});
 });
