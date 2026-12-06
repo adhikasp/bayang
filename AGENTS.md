@@ -207,6 +207,13 @@ from the `turns` map (pulsing dot + "working") and `attnConvos` (a Map,
 convoId → turn failed: steady green/red dot + bold "done"/"failed" until the
 chat is opened). Covered by `test/e2e-sidebar.mjs`.
 
+Kelir spills any event Payload over 10 KB to `<session>/blobs/<seq>-<field>`
+in the guest and puts a `{spilled, path, bytes, preview}` ref in the NDJSON
+instead of the text. `resolveEventBlobs` in `app.mjs` reads those blobs back
+(in event order, before `reduce()`) for assistant/user text, `final_text`,
+call results and tool args/input; unresolved refs fall back to the preview
+in `chat/events.ts`. Without this, long answers render as `[object Object]`.
+
 ## Serve
 
 ```bash
