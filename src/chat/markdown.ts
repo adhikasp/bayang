@@ -512,6 +512,17 @@ export function renderMarkdown(text: unknown): string {
 				if (cls?.kind === "local" || !cls) img.remove();
 			}
 		}
+		// Tables get the `.tbl` scroll container: cells wrap (see
+		// style.css), so only a genuinely wide table (many columns)
+		// overflows, and then it scrolls inside its own box instead of
+		// widening the transcript.
+		for (const table of [...box.querySelectorAll("table")]) {
+			if (table.parentElement?.classList.contains("tbl")) continue;
+			const wrap = document.createElement("div");
+			wrap.className = "tbl";
+			table.replaceWith(wrap);
+			wrap.append(table);
+		}
 		if (!box.innerHTML.includes('class="copy"')) return box.innerHTML;
 		for (const b of box.querySelectorAll(".copy")) b.insertAdjacentHTML("afterbegin", COPY_ICON);
 		return box.innerHTML;

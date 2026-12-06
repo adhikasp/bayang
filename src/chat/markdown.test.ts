@@ -64,6 +64,16 @@ describe("renderMarkdown", () => {
 		}
 	});
 
+	it("puts a table in the .tbl scroll box so a wide one scrolls, not the page", () => {
+		const html = renderMarkdown("| a | b |\n|---|---|\n| 1 | 2 |");
+		const host = document.createElement("div");
+		host.innerHTML = html;
+		const box = host.querySelector("div.tbl");
+		expect(box).not.toBeNull();
+		expect(box?.querySelector("table")).not.toBeNull();
+		expect(host.querySelector("table")?.parentElement?.className).toBe("tbl");
+	});
+
 	it("keeps a code span from being re-parsed as emphasis", () => {
 		const html = renderMarkdown("`a*b*c` then *em*");
 		expect(html).toContain("<code>a*b*c</code>");
