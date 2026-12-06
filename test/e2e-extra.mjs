@@ -21,7 +21,7 @@ await page.goto(debugUrl(URL));
 await page.waitForSelector("#settings[open]", { timeout: 30000 });
 // The copy is "choose a model" (short "setup" under 640px); the title always
 // holds the full sentence, so assert on what it says rather than one wording.
-ok(/model|key|setup/i.test(await page.getAttribute("#status", "title") || await page.innerText("#status")), "status asks for a key");
+ok(/model|key|setup/i.test((await page.getAttribute("#status", "title")) || (await page.innerText("#status"))), "status asks for a key");
 await page.keyboard.press("Escape");
 ok(await page.evaluate(() => document.querySelector("#settings").hasAttribute("open")), "dialog is not dismissable without a key");
 await page.fill("#set-key", "");
