@@ -285,8 +285,18 @@ const mobile = async (width) => {
 
 for (const width of [412, 390, 320]) {
 	const m = await mobile(width);
+	await m.click("#menu-btn");
+	await m.waitForFunction(() => document.body.classList.contains("drawer-open"), { timeout: 5000 });
 	await m.click("#apps-btn");
 	await m.waitForFunction(() => document.querySelectorAll(".app-card").length === 2, { timeout: 30000 });
+	check(
+		`@${width} opening Apps closes the drawer overlay`,
+		await m.evaluate(() => !document.body.classList.contains("drawer-open") && document.body.classList.contains("view-apps")),
+	);
+	check(
+		`@${width} the menu button is still reachable in the Apps view`,
+		await m.evaluate(() => getComputedStyle(document.querySelector("#menu-btn")).display !== "none"),
+	);
 	const listOk = await m.evaluate((w) => {
 		const card = document.querySelector(".app-card").getBoundingClientRect();
 		return {

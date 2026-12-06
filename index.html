@@ -90,9 +90,6 @@
 	</div>
 	<span class="spacer"></span>
 	<span id="status" role="status" aria-live="polite">booting…</span>
-	<button id="apps-btn" class="icon-btn" type="button" title="Apps: pages kelir wrote for this machine" aria-label="Apps" aria-expanded="false" aria-controls="apps" disabled><svg class="icon" aria-hidden="true"><use href="#i-apps"/></svg></button>
-	<button id="settings-btn" class="icon-btn" title="Settings: API key and network" aria-label="Settings"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg></button>
-
 </header>
 
 <div id="drawer-scrim" class="drawer-scrim"></div>
@@ -100,8 +97,12 @@
 <aside id="drawer" class="drawer" aria-label="Conversations">
 	<div class="drawer-head">
 		<button id="new-chat" class="btn primary full" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> New chat</button>
+		<!-- Destinations are rendered from the registry in src/app.mjs (NAV):
+		     one entry per feature, no per-feature markup here. -->
+		<nav id="nav-main" class="nav" aria-label="Features"></nav>
 	</div>
 	<nav id="convo-list" class="convo-list" aria-label="Conversations"></nav>
+	<nav id="nav-foot" class="nav nav-foot" aria-label="Settings"></nav>
 </aside>
 
 <div class="pane">

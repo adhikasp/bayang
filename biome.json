@@ -14,6 +14,8 @@
 			"test/apps.mjs",
 			"test/apps-dogfood*.mjs",
 			"test/mock-turn.mjs",
+			"test/nav-helpers.mjs",
+			"test/nav-shots.mjs",
 			"test/*.test.mjs",
 			"*.ts",
 			"package.json"

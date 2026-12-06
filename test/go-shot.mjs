@@ -1,4 +1,5 @@
 import { chromium, devices } from "playwright-core";
+import { clickDest } from "./nav-helpers.mjs";
 const b = await chromium.launch({ executablePath: chromium.executablePath(), headless: true, args: ["--no-sandbox"] });
 const c = await b.newContext({ ...devices["Pixel 7"], colorScheme: "dark" });
 await c.addInitScript(() => {
@@ -8,7 +9,7 @@ await c.addInitScript(() => {
 const p = await c.newPage();
 await p.goto(process.env.APP_URL || "http://127.0.0.1:8791/");
 await p.waitForFunction(() => ["ok", "err"].includes(document.querySelector("#status")?.className), { timeout: 240000 });
-await p.click("#settings-btn");
+await clickDest(p, "settings-btn");
 await p.click("#opt-go");
 await p.waitForTimeout(300);
 await p.evaluate(() => document.querySelector("#go-field").scrollIntoView());

@@ -1,6 +1,7 @@
 # Apps: HTML pages you write for this machine
 
-The user can press the Apps button (header, grid icon) to see pages you wrote and run them.
+The user can press Apps in the sidebar (grid icon, under New chat) to see pages you wrote
+and run them.
 An app is **one directory** on the data disk:
 
 ```
@@ -106,6 +107,6 @@ sh -lc '<the exact command the app runs>' # every bayang.run() string, once
 python3 ~/apps/<slug>/tool.py             # every exec() it calls
 ```
 
-Then tell the user the app's name and that the Apps button (grid icon, in the header) runs
-it. If you changed an app they already have open, say they should press Reload in the app's
+Then tell the user the app's name and that Apps in the sidebar (grid icon, under New chat)
+runs it. If you changed an app they already have open, say they should press Reload in the app's
 toolbar.
