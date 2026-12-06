@@ -32,6 +32,16 @@ Details for each follow below. Add a test driver or change a setting, update the
 There is deliberately no preset for MercuryWorkshop's public demo Wisp server (it asks not to be used by public-facing sites). unkernel's own `wss://wisp.unkernel.dev:6680/` is origin-allowlisted (404 to anyone
 else); to use it, ask its author to allowlist your origin.
 
+## Free trial (Settings → Provider → Free trial)
+
+Keyless: a visitor with no account picks "Try it now". The guest talks plain HTTP to the routed host `free.bayang`
+(`FETCH_HOSTS` → `https://bayang.adhikasp.id/free`), which a server-side relay in front of OpenRouter answers; the page never
+holds that key. The trial serves free models only and is shared and rate limited, so a busy trial is a normal answer, not a bug.
+**The relay is not part of this repo and its implementation is not documented here.** What this repo may rely on is exactly what
+`test/e2e-free.mjs` asserts: that is the public contract and it must keep passing against the live URL. To kelir it is the
+`openrouter` provider (`kelirProvider()` in `src/app.mjs`), so chats move freely between the trial and a personal key.
+Test: `APP_URL=http://127.0.0.1:8791/ node test/e2e-free.mjs`.
+
 ## Build
 
 ```bash

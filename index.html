@@ -158,8 +158,9 @@
 				<li>Safe to break</li>
 				<li>Stays in your browser</li>
 			</ul>
-			<button type="button" id="wel-start" class="btn primary big">Start free with OpenRouter</button>
-			<p class="wel-note">One sign-in, no credit card.</p>
+			<button type="button" id="wel-try" class="btn primary big">Try it now, no sign-in</button>
+			<p class="wel-note">Free models through bayang's relay, limited per day.</p>
+			<button type="button" id="wel-start" class="btn">Use my own OpenRouter account</button>
 			<button type="button" id="wel-local" class="btn ghost">No account? Run a small model on this device</button>
 			<button type="button" id="wel-more" class="linkish">More options</button>
 		</div>
@@ -269,7 +270,8 @@
 
 		<section class="fx-final">
 			<h3>Ready? It takes one click.</h3>
-			<button type="button" id="wel-start2" class="btn primary big">Start free with OpenRouter</button>
+			<button type="button" id="wel-try2" class="btn primary big">Try it now, no sign-in</button>
+			<button type="button" id="wel-start2" class="btn">Use my own OpenRouter account</button>
 			<button type="button" id="wel-local2" class="linkish">or run a small model on this device</button>
 		</section>
 	</div>
@@ -298,6 +300,9 @@
 						<label class="opt"><input type="radio" name="src" value="openrouter" />
 							<span class="t">OpenRouter <em>hosted</em></span>
 							<span class="d">Use your own OpenRouter key. Free models cost nothing and are far stronger than the on-device one.</span></label>
+						<label class="opt"><input type="radio" name="src" value="free" />
+							<span class="t">Free trial <em>no sign-in</em></span>
+							<span class="d">Try it without any account. Free models only, through bayang's own relay (your messages pass through it to OpenRouter; it keeps no chats). Shared and rate limited per day, so it can say "busy": use your own key for steady work.</span></label>
 						<label class="opt" id="opt-go"><input type="radio" name="src" value="opencode-go" />
 							<span class="t">OpenCode Go <em id="go-tag">needs Wisp</em></span>
 							<span class="d">Open-weight models (DeepSeek, Kimi, GLM, Qwen…) on your OpenCode Go plan. It cannot be called from a browser page directly, so <span id="go-locked">it needs a Wisp proxy: <button type="button" class="linkish inline" id="go-to-net">set Network to Custom Wisp</button>.</span><span id="go-ready" class="hidden">your Wisp proxy carries the requests.</span></span></label>
