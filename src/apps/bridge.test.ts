@@ -41,6 +41,21 @@ describe("paths", () => {
 		expect(() => createBridge({ exec: vi.fn(), appDir: "/home/user/apps/Bad Slug" })).toThrow();
 		expect(bridgeFor(fakeExec().exec).dir).toBe(DIR);
 	});
+	it("accepts the guest home, for an app embedded straight from a reply", async () => {
+		const { exec, calls } = fakeExec(() => ({ stdout: "x", stderr: "", exitCode: 0 }));
+		const b = createBridge({ exec, appDir: "/home/user/" });
+		expect(b.dir).toBe("/home/user");
+		await b.run("pwd");
+		expect(calls[0].opts.cwd).toBe("/home/user");
+		// a relative path resolves against the home, and the guard still holds
+		await expect(b.read("../../etc/passwd")).rejects.toThrow();
+		expect(calls).toHaveLength(1);
+		await b.read("notes.md");
+		expect(calls[calls.length - 1]?.opts.env).toEqual({ HOME: "/home/user", BAYANG_PATH: "/home/user/notes.md", BAYANG_MAX: String(MAX_BUFFER_DEFAULT) });
+		// and nothing else: a home-scoped bridge is not a licence for any dir
+		expect(() => createBridge({ exec: vi.fn(), appDir: "/home/user/a/b" })).toThrow();
+		expect(() => createBridge({ exec: vi.fn(), appDir: "/home/users" })).toThrow();
+	});
 });
 
 describe("run", () => {

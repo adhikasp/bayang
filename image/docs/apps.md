@@ -110,3 +110,65 @@ python3 ~/apps/<slug>/tool.py             # every exec() it calls
 Then tell the user the app's name and that Apps in the sidebar (grid icon, under New chat)
 runs it. If you changed an app they already have open, say they should press Reload in the app's
 toolbar.
+
+## Putting an app in your answer: a live embed
+
+An app can run **inside your reply**, in the chat, live and usable — not a link, not a card
+that opens on click. Three ways to ask for one, all of them markdown you write normally:
+
+````markdown
+![](app:disk-usage)          <!-- an app already on this machine, image style -->
+
+```app disk-usage             <!-- the same app, fence style -->
+```
+
+```html-app                  <!-- an app that is not saved yet: the fence IS its index.html -->
+<!doctype html>
+<title>Countdown</title>
+<div class="app-countdown"><p id="countdown-out">…</p></div>
+<script type="module">
+  const out = document.getElementById("countdown-out");
+  const t = setInterval(() => { out.textContent = new Date().toLocaleTimeString(); }, 1000);
+  bayang.onCleanup(() => clearInterval(t));
+</script>
+```
+````
+
+What the person sees, and what you should know when you write one:
+
+- The app appears in a bordered frame with a small header: its name, `~/apps/<slug>`, and
+  **Open in Apps** for the full-screen version. Its body scrolls inside the frame (420 px,
+  or 60 vh on a phone), so a tall app cannot swallow the transcript.
+- **The `<slug>` must be a real app** — the same rules as above, and the directory has to
+  exist. A missing app shows an error box in the chat that says so; it never renders blank.
+- **At most 4 apps run in one chat at a time.** A fifth becomes one line with an Open in
+  Apps button. Embed the one or two the person actually needs, not a gallery.
+- **`html-app` is for a small app you are showing right now**, not for saving one. Its
+  `bayang.dir` is `/home/user` (it has no directory yet), it has no page in the Apps list,
+  and it is gone when the message is re-rendered. To keep an app, write it to
+  `~/apps/<slug>/` and embed it by name.
+- **Every embed runs on every replay.** A conversation re-read from disk renders its
+  markdown again, so a reply with an embed starts the app again when the person opens that
+  chat later. Do not embed an app whose mere loading does something expensive or
+  destructive; put that behind a button.
+- **An embed is torn down when its chat is left.** The app's `onCleanup` callbacks run and
+  its style tags go away, exactly as when the full-screen app closes. It comes back mounted
+  when the chat is opened again.
+- Do not put an embed inside a table cell, a list item or a sentence; give it its own
+  paragraph the way you would a picture.
+
+### Which `bayang` an embed sees
+
+A reply can hold several embeds at once, and the Apps page can be open on another app
+beside them, so there is no single `window.bayang`. Each mount gets **its own bridge**, and
+the `bayang` in your app's own script is bound to it:
+
+- a `<script type="module">` gets `const bayang = …` in front of its first statement;
+- a classic `<script>` has its whole body run as a function whose parameter is that bridge;
+
+so `bayang.run(…)` at your script's top level always reaches **your** mount, with **your**
+`bayang.dir`. What is NOT per-mount: an explicit `window.bayang` (the global answers with
+the viewer's bridge while the Apps page has an app open, and with a live embed's otherwise),
+and anything that runs after your app was torn down — a `setTimeout` you never registered
+with `onCleanup` reads that global, which by then belongs to another app or to nobody. That
+is the same rule as always: register what you start, and never cache `window.bayang`.
