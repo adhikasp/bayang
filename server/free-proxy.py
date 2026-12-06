@@ -5,8 +5,8 @@ Accepts OpenRouter-style chat completions, accepts ONLY free models (`:free`
 suffix or `openrouter/free`), swaps in the server's key (a $0-limit OpenRouter key,
 so paid models fail upstream anyway) and streams the answer back. Stdlib only.
 
-Env: OPENROUTER_FREE_KEY (required), BIND (127.0.0.1:8792), PER_IP (30 requests per
-WINDOW seconds, default 600), DAILY_CAP (total requests/day, default 1500).
+Env: OPENROUTER_FREE_KEY (required), BIND (127.0.0.1:8792), PER_IP (100 requests per
+WINDOW seconds, default 60), DAILY_CAP (total requests/day, default 1500).
 """
 import http.client, json, os, threading, time
 from collections import defaultdict, deque
@@ -14,8 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KEY = os.environ["OPENROUTER_FREE_KEY"]
 HOST, PORT = os.environ.get("BIND", "127.0.0.1:8792").rsplit(":", 1)
-PER_IP = int(os.environ.get("PER_IP", "30"))
-WINDOW = int(os.environ.get("WINDOW", "600"))
+PER_IP = int(os.environ.get("PER_IP", "100"))
+WINDOW = int(os.environ.get("WINDOW", "60"))
 DAILY_CAP = int(os.environ.get("DAILY_CAP", "1500"))
 MAX_BODY = 1_000_000
 MAX_TOKENS = 4096

@@ -38,7 +38,7 @@ Keyless: a visitor with no account picks "Try it now". The guest talks plain HTT
 (`FETCH_HOSTS` → `https://bayang.adhikasp.id/free`), where `server/free-proxy.py` (systemd `bayang-free`, `127.0.0.1:8792`,
 Caddy `handle /free/*`) swaps in a server-side OpenRouter key and streams the answer back. The key is a **$0-limit** OpenRouter
 key (paid models fail upstream with 403), and the relay itself refuses any model id not ending in `:free` (or `openrouter/free`),
-caps `max_tokens`, body size and concurrency, and rate-limits per IP (30 per 10 min) and per day (1500). To kelir it is the
+caps `max_tokens`, body size and concurrency, and rate-limits per IP (100 per minute) and per day (1500). To kelir it is the
 `openrouter` provider (`kelirProvider()` in `src/app.mjs`), so chats move freely between the trial and a personal key.
 Test: `APP_URL=http://127.0.0.1:8791/ node test/e2e-free.mjs`. The key lives only in `/etc/bayang-free.env` on gatotkaca (0600).
 
