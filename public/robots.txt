@@ -1,0 +1,8 @@
+# bayang is a single static page; everything it needs is on /.
+User-agent: *
+Allow: /
+
+# The free-trial relay is an API behind the page, not a page: never index it.
+Disallow: /free/
+
+Sitemap: https://bayang.adhikasp.id/sitemap.xml
