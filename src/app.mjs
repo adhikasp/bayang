@@ -17,6 +17,7 @@ async function vmReady() {
 	({ createKernel, NetStack, resetDataDisk } = await loadVm());
 }
 import { fetchBackend } from "./net-fetch.mjs";
+import { startWelcomeDemo } from "./ui/welcome-demo.mjs";
 import { ENV_MAX, envKeyFor, envMap, loadEnv, nameProblem, saveEnv } from "./machines/env.ts";
 import { APPS_DIR, APP_HTML_MAX, SCAN_CMD, agoText, appDir, appManifestPath, infoFromTitle, parseScan, sanitizeManifest, sizeText, titleOf, validSlug } from "./apps/model.ts";
 import { mountApp, planApp, removeAllApps } from "./apps/loader.ts";
@@ -864,23 +865,28 @@ function closeSettings() {
 	$("set-back").classList.add("hidden");
 }
 // First open: one decision, one big button. Everything else is behind "More options".
+let stopWelcomeDemo = null;
 function showWelcome() {
 	if (!isDesktop()) setDrawer(false);
+	stopWelcomeDemo ??= startWelcomeDemo($("welcome"));
 	$("welcome").classList.remove("hidden");
 	document.body.classList.add("view-welcome");
 }
 function hideWelcome() {
+	stopWelcomeDemo?.();
+	stopWelcomeDemo = null;
 	$("welcome").classList.add("hidden");
 	document.body.classList.remove("view-welcome");
 }
-$("wel-start").addEventListener("click", () => {
+$("wel-scroll").addEventListener("click", () => $("wel-rest").scrollIntoView({ behavior: "smooth" }));
+for (const id of ["wel-start", "wel-start2"]) $(id).addEventListener("click", () => {
 	connectStart().catch((e) => {
 		hideWelcome();
 		openSettings({ required: true });
 		showOrStatus("Could not start: " + (e.message || e), "bad");
 	});
 });
-$("wel-local").addEventListener("click", () => {
+for (const id of ["wel-local", "wel-local2"]) $(id).addEventListener("click", () => {
 	saveSettings({ provider: "local", net: "fetch", model: "" });
 	location.reload();
 });

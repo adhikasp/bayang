@@ -147,19 +147,130 @@
 </footer>
 
 <section id="welcome" class="hidden" aria-labelledby="wel-title">
-	<div class="wel-card">
-		<div class="stage" aria-hidden="true"><i class="lamp"></i><svg class="hero-mark"><use href="#logo"/></svg></div>
-		<h2 id="wel-title">An AI with its own computer, <em>inside this tab</em></h2>
-		<p class="wel-lead">Tell it what you want. It writes code, runs commands and builds things on a real Linux machine running in your browser sandbox.</p>
-		<ul class="wel-points">
-			<li>Nothing to install</li>
-			<li>Safe to break</li>
-			<li>Stays in your browser</li>
-		</ul>
-		<button type="button" id="wel-start" class="btn primary big">Start free with OpenRouter</button>
-		<p class="wel-note">One sign-in, no credit card.</p>
-		<button type="button" id="wel-local" class="btn ghost">No account? Run a small model on this device</button>
-		<button type="button" id="wel-more" class="linkish">More options</button>
+	<div class="wel-hero">
+		<div class="wel-card">
+			<div class="stage" aria-hidden="true"><i class="lamp"></i><svg class="hero-mark"><use href="#logo"/></svg></div>
+			<h2 id="wel-title">An AI with its own computer, <em>inside this tab</em></h2>
+			<p class="wel-lead">Tell it what you want. It writes code, runs commands and builds things on a real Linux machine running in your browser sandbox.</p>
+			<ul class="wel-points">
+				<li>Nothing to install</li>
+				<li>Safe to break</li>
+				<li>Stays in your browser</li>
+			</ul>
+			<button type="button" id="wel-start" class="btn primary big">Start free with OpenRouter</button>
+			<p class="wel-note">One sign-in, no credit card.</p>
+			<button type="button" id="wel-local" class="btn ghost">No account? Run a small model on this device</button>
+			<button type="button" id="wel-more" class="linkish">More options</button>
+		</div>
+		<button type="button" id="wel-scroll" class="wel-scroll" aria-label="See what it can do">See what it can do <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+	</div>
+
+	<div class="wel-rest" id="wel-rest">
+
+		<section class="fx-sec fx" id="fx-term">
+			<div class="fx-copy">
+				<span class="fx-kicker">It does the work</span>
+				<h3>You say it. It types the commands.</h3>
+				<p>Not a chatbot that tells you what to run: an agent that runs it. It plans, writes a script, executes it, reads the error and fixes it, in a real shell with <code>bash</code>, <code>git</code>, <code>curl</code> and <code>python3</code>.</p>
+			</div>
+			<div class="fx-art">
+				<div class="term" role="img" aria-label="Animated example: the agent writes and runs a shell script">
+					<div class="term-bar"><i></i><i></i><i></i><span>agent · /home/user</span></div>
+					<div class="term-body" id="demo-term"></div>
+				</div>
+				<small class="fx-cap">Illustration of a typical turn</small>
+			</div>
+		</section>
+
+		<section class="fx-sec fx rev" id="fx-apps">
+			<div class="fx-copy">
+				<span class="fx-kicker">It builds things</span>
+				<h3>Ask for a tool. Get a tool.</h3>
+				<p>The agent can write a small web app and save it on its own disk. Apps are not toys: they can call back into the machine to run scripts, read files and refresh live data, so a chart, a file browser or a dashboard is one prompt away.</p>
+			</div>
+			<div class="fx-art">
+				<div class="appdemo" role="img" aria-label="Animated example: code appears on the left and a live bar chart app on the right">
+					<div class="ad-code">
+						<b>~/apps/hn-domains/index.html</b>
+						<span style="--i:0">const r = await</span>
+						<span style="--i:1">&nbsp;&nbsp;bayang.run("python3 hn.py")</span>
+						<span style="--i:2">const rows = parse(r.stdout)</span>
+						<span style="--i:3">bars.render(rows)</span>
+						<span style="--i:4">refresh.onclick = load</span>
+					</div>
+					<div class="ad-app">
+						<div class="ad-win"><i></i><i></i><i></i><span>hn-domains</span></div>
+						<h4>Hacker News, by site <em>live</em></h4>
+						<p class="ad-bar" style="--i:0;--w:92%"><span>github.com</span><u></u><b>9</b></p>
+						<p class="ad-bar" style="--i:1;--w:62%"><span>arxiv.org</span><u></u><b>6</b></p>
+						<p class="ad-bar" style="--i:2;--w:42%"><span>nytimes.com</span><u></u><b>4</b></p>
+						<p class="ad-bar" style="--i:3;--w:26%"><span>youtu.be</span><u></u><b>3</b></p>
+						<button type="button" class="ad-btn" tabindex="-1" aria-hidden="true">Refresh</button>
+					</div>
+				</div>
+				<small class="fx-cap">Illustration: an app the agent wrote, wired to its own machine</small>
+			</div>
+		</section>
+
+		<section class="fx-sec fx" id="fx-keep">
+			<div class="fx-copy">
+				<span class="fx-kicker">It remembers</span>
+				<h3>Close the tab. Come back tomorrow.</h3>
+				<p>Each machine has its own disk, kept in your browser. Scripts, installed Python packages and apps are all still there next time. Run several machines side by side, and export or import a whole home folder when you want a backup.</p>
+			</div>
+			<div class="fx-art">
+				<div class="keep" role="img" aria-label="Animated example: scripts, packages and apps survive closing the tab">
+					<div class="kp-step"><b>Today</b><span class="kp-file" style="--i:0">hn.py</span><span class="kp-file" style="--i:1">pip: requests</span><span class="kp-file" style="--i:2">apps/hn-domains</span><small>agent builds it</small></div>
+					<div class="kp-arrow"><svg class="icon"><use href="#i-x"/></svg><small>tab closed</small></div>
+					<div class="kp-step"><b>Tomorrow</b><span class="kp-file again" style="--i:0">hn.py</span><span class="kp-file again" style="--i:1">pip: requests</span><span class="kp-file again" style="--i:2">apps/hn-domains</span><small>all still here</small></div>
+				</div>
+				<small class="fx-cap">Disks live in this browser only</small>
+			</div>
+		</section>
+
+		<section class="fx-sec fx rev" id="fx-dev">
+			<div class="fx-copy">
+				<span class="fx-kicker">It goes with you</span>
+				<h3>Laptop. Phone. Installed like an app.</h3>
+				<p>The same agent works on desktop and mobile. Add it to your home screen, share a page or file to it from Android, dictate by voice, and get a notification when a long task finishes while you were away.</p>
+			</div>
+			<div class="fx-art">
+				<div class="devs" role="img" aria-label="A laptop and a phone both showing a chat with the agent">
+					<div class="laptop"><div class="scr">
+						<p class="b me" style="--i:0">Clone the repo, find the slowest test and speed it up</p>
+						<p class="b ai" style="--i:1">$ git clone --depth 1 …</p>
+						<p class="b ai" style="--i:2">$ python3 -m pytest --durations=3</p>
+						<p class="b ai" style="--i:3">✓ test_sync 4.1s → 0.3s, patch saved</p>
+					</div></div>
+					<div class="phone"><div class="scr">
+						<p class="b me" style="--i:1">Shared: article.html</p>
+						<p class="b me" style="--i:2">Pull out the claims and fact-check them</p>
+						<p class="b ai" style="--i:3">$ curl … ✓ 5 claims, notes.md</p>
+					</div></div>
+				</div>
+				<small class="fx-cap">Illustration</small>
+			</div>
+		</section>
+
+		<section class="fx-feats">
+			<h3>Everything in the box</h3>
+			<ul>
+				<li><svg class="icon"><use href="#i-term"/></svg><b>A real Linux machine</b><span>Alpine on WebAssembly with bash, git, curl, Python and pip.</span></li>
+				<li><svg class="icon"><use href="#i-zap"/></svg><b>An agent that acts</b><span>Plans, runs commands, edits files and fixes its own mistakes.</span></li>
+				<li><svg class="icon"><use href="#i-apps"/></svg><b>Apps it writes for you</b><span>Small web tools saved on the machine, one click away.</span></li>
+				<li><svg class="icon"><use href="#i-folder"/></svg><b>Persistent disks</b><span>Your files survive reloads. Export or import your home folder.</span></li>
+				<li><svg class="icon"><use href="#i-cpu"/></svg><b>Many machines, many chats</b><span>Separate disks, RAM and settings. Several chats at once.</span></li>
+				<li><svg class="icon"><use href="#i-globe"/></svg><b>Free to start</b><span>Free OpenRouter models, or a small model that runs on your device with no account.</span></li>
+				<li><svg class="icon"><use href="#i-eye"/></svg><b>Private by design</b><span>No server of ours. Your key and files stay in this browser.</span></li>
+				<li><svg class="icon"><use href="#i-branch"/></svg><b>Open source</b><span>Read it, fork it, host it anywhere static.</span></li>
+			</ul>
+		</section>
+
+		<section class="fx-final">
+			<h3>Ready? It takes one click.</h3>
+			<button type="button" id="wel-start2" class="btn primary big">Start free with OpenRouter</button>
+			<button type="button" id="wel-local2" class="linkish">or run a small model on this device</button>
+		</section>
 	</div>
 </section>
 
