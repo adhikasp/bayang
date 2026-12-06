@@ -6,7 +6,7 @@
 // OpenRouter key (or the choice of the on-device model) and the network choice
 // live in the browser (settings dialog).
 import { loadVm } from "./kernel/vm.ts";
-import { esc, renderMarkdown, upgradeCode } from "./chat/markdown.ts";
+import { MAX_GUEST_IMAGE_BYTES, esc, renderMarkdown, upgradeCode, upgradeImages } from "./chat/markdown.ts";
 import { initialState, parseLine, reduce, splitLines } from "./chat/events.ts";
 import { icon } from "./ui/icon.ts";
 
@@ -1501,8 +1501,10 @@ function addMessage(role, text, opts = {}) {
 	if (role === "agent") {
 		body.innerHTML = renderMarkdown(text);
 		// Code blocks start as escaped text and gain their colours when the grammar
-		// module arrives; the message never waits for it.
+		// module arrives; the message never waits for it. Local markdown images
+		// likewise start as captions and gain their bytes from the guest.
 		upgradeCode(body);
+		upgradeImages(body, { loadGuestImage, cacheKey: activeMachineId || "" });
 		body._raw = String(text);
 	} else {
 		body.textContent = text;
@@ -1656,6 +1658,35 @@ async function exists(path) {
 	const r = await sh(`test -f ${path} && echo yes || echo no`);
 	return r.out.includes("yes");
 }
+
+// One guest-local markdown image (`![shot](uploads/shot.png)`) -> its bytes,
+// for upgradeImages in markdown.ts. Reads as the guest user, through maxBuffer
+// like the home export below; the caller sniffs the bytes before they may
+// become a blob: URL, so a renamed text file can never pose as a picture.
+// 3 = no such file, 4 = over the cap (checked in the guest, before any byte
+// crosses); other failures resolve null too, past the caption.
+async function loadGuestImage(path) {
+	if (!kernel) return null;
+	const bytes = await kernel.exec("sh", ["-lc", LOAD_GUEST_IMAGE_CMD], {
+		env: { HOME: EMPTY, BAYANG_IMG: String(path || "") },
+		encoding: "buffer",
+		maxBuffer: MAX_GUEST_IMAGE_BYTES + 65536,
+		timeout: 60000,
+	});
+	if (bytes.exitCode === 3 || bytes.exitCode === 4) return null;
+	if (bytes.exitCode !== 0 || !bytes.stdout || !bytes.stdout.length) return null;
+	const out = bytes.stdout instanceof Uint8Array ? bytes.stdout : new Uint8Array(bytes.stdout);
+	return out.length > MAX_GUEST_IMAGE_BYTES ? null : out;
+}
+
+const LOAD_GUEST_IMAGE_CMD = [
+	"f=$BAYANG_IMG",
+	"case $f in /*) ;; *) f=$HOME/$f ;; esac",
+	"[ -f \"$f\" ] || exit 3",
+	`sz=$(wc -c < "$f" | tr -d ' ')`,
+	`[ "$sz" -le ${MAX_GUEST_IMAGE_BYTES} ] || exit 4`,
+	'cat "$f"',
+].join("; ");
 
 async function setupGuest() {
 	// bash, git, curl, python3 and kelir are baked into the image; only the
