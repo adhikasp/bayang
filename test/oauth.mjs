@@ -40,15 +40,14 @@ const savedSettings = async (page) => {
 	}
 	return {};
 };
-const waitForKey = (page) => page.waitForFunction(
-	() => !!JSON.parse(localStorage.getItem("bayang.settings") || "{}").key,
-	{ timeout: 60000 },
-);
+const waitForKey = (page) => page.waitForFunction(() => !!JSON.parse(localStorage.getItem("bayang.settings") || "{}").key, { timeout: 60000 });
 // Every URL the tab actually visited (a waitForURL on "/" would match the page
 // before the click, since that is where it already is).
 const trackUrls = (page) => {
 	const seen = [];
-	page.on("framenavigated", (f) => { if (f === page.mainFrame()) seen.push(f.url()); });
+	page.on("framenavigated", (f) => {
+		if (f === page.mainFrame()) seen.push(f.url());
+	});
 	return seen;
 };
 const hasCodeUrl = (seen) => seen.some((u) => /[?&]code=/.test(u));
@@ -101,7 +100,10 @@ try {
 		ok(!page.url().includes("code="), "the code is gone from the address bar");
 		const hist = await page.evaluate(() => JSON.stringify(history.state) + location.href);
 		ok(!/code=/.test(hist), "and from the tab's current entry");
-		ok(mock.state.keys.some((h) => h === "Bearer " + stored.key), "/api/v1/key was checked with the new key");
+		ok(
+			mock.state.keys.some((h) => h === "Bearer " + stored.key),
+			"/api/v1/key was checked with the new key",
+		);
 
 		// Deliberately not waiting for the guest to boot: the OAuth flow has no
 		// business depending on a 14 MB wasm VM, and this test avoids it so a

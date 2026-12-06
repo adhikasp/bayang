@@ -1,47 +1,48 @@
 {
-  "name": "bayang",
-  "version": "0.1.0",
-  "private": true,
-  "description": "Linux in the browser (unkernel/wasm) running the kelir agent harness inside the guest, with a chat UI",
-  "type": "module",
-  "license": "MIT",
-  "engines": {
-    "node": ">=20"
-  },
-  "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "image": "node scripts/build-image.mjs",
-    "preview": "vite preview --port 8791",
-    "serve": "python3 -m http.server 8791 --bind 127.0.0.1 --directory dist",
-    "deploy": "node scripts/deploy.mjs",
-    "typecheck": "tsc --noEmit",
-    "lint": "biome check .",
-    "lint:fix": "biome check --write .",
-    "test": "vitest run",
-    "test:ui": "node test/m-ui.mjs",
-    "test:mobile": "node test/mobile.mjs",
-    "test:net": "node test/net-fetch.test.mjs",
-    "test:oauth": "node test/oauth.mjs",
-    "test:local": "node test/local-run.mjs",
-    "test:swipe": "node test/e2e-swipe.mjs",
-    "test:pwa": "node test/e2e-pwa.mjs"
-  },
-  "dependencies": {
-    "@speed-highlight/core": "^2.2.3",
-    "@wllama/wllama": "^4.0.0",
-    "dompurify": "^3.5.1",
-    "idb-keyval": "^6.3.0",
-    "marked": "^18.4.0",
-    "oauth4webapi": "^3.8.9",
-    "unkernel": "^0.3.0-261202-b033dc7"
-  },
-  "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
-    "@playwright/test": "^1.65.2",
-    "playwright-core": "^1.65.2",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.1",
-    "vitest": "^5.1.2"
-  }
+	"name": "bayang",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Linux in the browser (unkernel/wasm) running the kelir agent harness inside the guest, with a chat UI",
+	"type": "module",
+	"license": "MIT",
+	"engines": {
+		"node": ">=20"
+	},
+	"scripts": {
+		"dev": "vite",
+		"build": "vite build",
+		"image": "node scripts/build-image.mjs",
+		"preview": "vite preview --port 8791",
+		"serve": "python3 -m http.server 8791 --bind 127.0.0.1 --directory dist",
+		"deploy": "node scripts/deploy.mjs",
+		"typecheck": "tsc --noEmit",
+		"lint": "biome check .",
+		"lint:fix": "biome check --write .",
+		"test": "vitest run",
+		"test:ui": "node test/m-ui.mjs",
+		"test:mobile": "node test/mobile.mjs",
+		"test:net": "node test/net-fetch.test.mjs",
+		"test:oauth": "node test/oauth.mjs",
+		"test:local": "node test/local-run.mjs",
+		"test:swipe": "node test/e2e-swipe.mjs",
+		"test:pwa": "node test/e2e-pwa.mjs"
+	},
+	"dependencies": {
+		"@speed-highlight/core": "^2.2.3",
+		"@wllama/wllama": "^4.0.0",
+		"dompurify": "^3.5.1",
+		"idb-keyval": "^6.3.0",
+		"marked": "^18.4.0",
+		"oauth4webapi": "^3.8.9",
+		"unkernel": "^0.3.0-261202-b033dc7"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.10",
+		"@playwright/test": "^1.65.2",
+		"jsdom": "^31.0.1",
+		"playwright-core": "^1.65.2",
+		"typescript": "^7.0.2",
+		"vite": "^8.4.1",
+		"vitest": "^5.1.2"
+	}
 }

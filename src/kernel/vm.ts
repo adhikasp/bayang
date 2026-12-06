@@ -14,7 +14,7 @@ export type VirglMod = { NetStack: any; resetDataDisk(o: Record<string, unknown>
 
 const vmUrl = (file: string) => new URL(`vm/${file}`, document.baseURI).href;
 
-let mod: VirglMod & { createKernel(o: Record<string, unknown>): Promise<Kernel> } | null = null;
+let mod: (VirglMod & { createKernel(o: Record<string, unknown>): Promise<Kernel> }) | null = null;
 
 export async function loadVm() {
 	if (!mod) mod = await import(/* @vite-ignore */ vmUrl("web.mjs"));

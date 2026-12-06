@@ -2,11 +2,16 @@
 // Checks the provider pin's first-turn path and the busy flag on the deployed
 // app.mjs. The key comes from ./.env (or OPENROUTER_API_KEY), never printed.
 import fs from "node:fs";
-const KEY = process.env.OPENROUTER_API_KEY || /^OPENROUTER_API_KEY=(.*)$/m.exec(fs.readFileSync(".env","utf8"))[1].replace(/^"|"$/g,"");
+const KEY = process.env.OPENROUTER_API_KEY || /^OPENROUTER_API_KEY=(.*)$/m.exec(fs.readFileSync(".env", "utf8"))[1].replace(/^"|"$/g, "");
 import { chromium } from "playwright-core";
 const URL = process.env.APP_URL || "http://127.0.0.1:8791/";
+// window.__kelir* (the test handles) ship only when ?debug is on.
+const debugUrl = (u) => (u.includes("?") ? u + "&debug" : u + "?debug");
 let bad = 0;
-const ok = (c, m, x = "") => { console.log((c ? "PASS " : "FAIL ") + m + (c ? "" : "  " + x)); if (!c) bad++; };
+const ok = (c, m, x = "") => {
+	console.log((c ? "PASS " : "FAIL ") + m + (c ? "" : "  " + x));
+	if (!c) bad++;
+};
 const b = await chromium.launch({ executablePath: chromium.executablePath(), headless: true, args: ["--no-sandbox"] });
 const c = await b.newContext();
 // An unstamped, used chat: runTurn must await sessionPin before it can spawn.
@@ -16,7 +21,7 @@ await c.addInitScript((KEY) => {
 	window.__spawns = [];
 }, KEY);
 const p = await c.newPage();
-await p.goto(URL, { waitUntil: "domcontentloaded" });
+await p.goto(debugUrl(URL), { waitUntil: "domcontentloaded" });
 await p.waitForFunction(() => ["ok", "err"].includes(document.querySelector("#status")?.className), { timeout: 300000 });
 await p.evaluate(() => {
 	const k = window.__kelir.kernel;

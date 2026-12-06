@@ -3,8 +3,13 @@
 //   node test/pin-race.mjs
 import { chromium } from "playwright-core";
 const URL = process.env.APP_URL || "http://127.0.0.1:8791/";
+// window.__kelir* (the test handles) ship only when ?debug is on.
+const debugUrl = (u) => (u.includes("?") ? u + "&debug" : u + "?debug");
 let bad = 0;
-const ok = (c, m, x = "") => { console.log((c ? "PASS " : "FAIL ") + m + (c ? "" : "  " + x)); if (!c) bad++; };
+const ok = (c, m, x = "") => {
+	console.log((c ? "PASS " : "FAIL ") + m + (c ? "" : "  " + x));
+	if (!c) bad++;
+};
 const b = await chromium.launch({ executablePath: chromium.executablePath(), headless: true, args: ["--no-sandbox"] });
 const c = await b.newContext();
 // An unstamped, used chat: runTurn must await sessionPin before it can spawn.
@@ -14,7 +19,7 @@ await c.addInitScript(() => {
 	window.__spawns = [];
 });
 const p = await c.newPage();
-await p.goto(URL, { waitUntil: "domcontentloaded" });
+await p.goto(debugUrl(URL), { waitUntil: "domcontentloaded" });
 await p.waitForFunction(() => ["ok", "err"].includes(document.querySelector("#status")?.className), { timeout: 300000 });
 await p.evaluate(() => {
 	const k = window.__kelir.kernel;
@@ -29,7 +34,9 @@ await p.evaluate(() => {
 	const el = document.getElementById("prompt");
 	el.value = "Reply with exactly: RACE";
 	const send = document.getElementById("send");
-	send.click(); send.click(); document.getElementById("prompt").dispatchEvent(new Event("input"));
+	send.click();
+	send.click();
+	document.getElementById("prompt").dispatchEvent(new Event("input"));
 	window.__kelir.runTurn("Reply with exactly: RACE");
 });
 await p.waitForFunction(() => window.__spawns.length > 0, { timeout: 30000 }).catch(() => {});

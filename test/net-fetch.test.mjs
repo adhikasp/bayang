@@ -11,7 +11,10 @@ async function fakeFetch(url, init) {
 	if (url.endsWith("/sse")) {
 		const stream = new ReadableStream({
 			async start(c) {
-				for (const s of ["data: a\n\n", "data: b\n\n", "data: [DONE]\n\n"]) { c.enqueue(enc.encode(s)); await new Promise((r) => setTimeout(r, 5)); }
+				for (const s of ["data: a\n\n", "data: b\n\n", "data: [DONE]\n\n"]) {
+					c.enqueue(enc.encode(s));
+					await new Promise((r) => setTimeout(r, 5));
+				}
 				c.close();
 			},
 		});
@@ -29,12 +32,27 @@ await assert.rejects(be.lookup("example.com"), { code: "ENOTFOUND" });
 // one guest TCP connection; collects what the host sends back
 function conn(host = ip, port = 80) {
 	let out = new Uint8Array(0);
-	let closed = null, ended = false, wake;
+	let closed = null,
+		ended = false,
+		wake;
 	const ev = {
-		onConnect() {}, onDrain() {},
-		onData(d) { const n = new Uint8Array(out.length + d.length); n.set(out); n.set(d, out.length); out = n; wake?.(); },
-		onEnd() { ended = true; wake?.(); },
-		onClose(e) { closed = { e }; wake?.(); },
+		onConnect() {},
+		onDrain() {},
+		onData(d) {
+			const n = new Uint8Array(out.length + d.length);
+			n.set(out);
+			n.set(d, out.length);
+			out = n;
+			wake?.();
+		},
+		onEnd() {
+			ended = true;
+			wake?.();
+		},
+		onClose(e) {
+			closed = { e };
+			wake?.();
+		},
 	};
 	const c = be.connect({ host, port }, ev);
 	return {
@@ -42,10 +60,21 @@ function conn(host = ip, port = 80) {
 		text: () => dec.decode(out),
 		async until(pred, ms = 2000) {
 			const t = Date.now();
-			while (!pred(dec.decode(out)) && !closed) { if (Date.now() - t > ms) throw new Error("timeout; got: " + dec.decode(out)); await new Promise((r) => { wake = r; setTimeout(r, 20); }); }
+			while (!pred(dec.decode(out)) && !closed) {
+				if (Date.now() - t > ms) throw new Error("timeout; got: " + dec.decode(out));
+				await new Promise((r) => {
+					wake = r;
+					setTimeout(r, 20);
+				});
+			}
 			return dec.decode(out);
 		},
-		get closed() { return closed; }, get ended() { return ended; },
+		get closed() {
+			return closed;
+		},
+		get ended() {
+			return ended;
+		},
 	};
 }
 const send = (x, s) => x.c.write(enc.encode(s));
@@ -54,7 +83,10 @@ const send = (x, s) => x.c.write(enc.encode(s));
 {
 	const x = conn();
 	const body = JSON.stringify({ hi: "there" });
-	send(x, `POST /api/v1/chat/completions HTTP/1.1\r\nHost: openrouter.ai\r\nAuthorization: Bearer k\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nAccept-Encoding: gzip\r\n\r\n${body}`);
+	send(
+		x,
+		`POST /api/v1/chat/completions HTTP/1.1\r\nHost: openrouter.ai\r\nAuthorization: Bearer k\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nAccept-Encoding: gzip\r\n\r\n${body}`,
+	);
 	const t = await x.until((s) => s.includes("0\r\n\r\n"));
 	assert.match(t, /^HTTP\/1\.1 201 /);
 	assert.match(t, /Transfer-Encoding: chunked/i);
@@ -103,7 +135,11 @@ const send = (x, s) => x.c.write(enc.encode(s));
 }
 
 // 6) other ports and unknown hosts are refused (no inner backend)
-for (const [h, p] of [[ip, 443], ["198.51.100.99", 80], ["93.184.216.34", 80]]) {
+for (const [h, p] of [
+	[ip, 443],
+	["198.51.100.99", 80],
+	["93.184.216.34", 80],
+]) {
 	const x = conn(h, p);
 	await x.until(() => x.closed);
 	assert.equal(x.closed.e.code, "ECONNREFUSED", `${h}:${p} refused`);
@@ -112,7 +148,13 @@ for (const [h, p] of [[ip, 443], ["198.51.100.99", 80], ["93.184.216.34", 80]]) 
 // 7) a non-routed connect goes to `inner`
 {
 	let got = null;
-	const inner = { lookup: async () => ["1.2.3.4"], connect: (a) => { got = a; return { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 }; } };
+	const inner = {
+		lookup: async () => ["1.2.3.4"],
+		connect: (a) => {
+			got = a;
+			return { write() {}, end() {}, destroy() {}, pause() {}, resume() {}, buffered: 0 };
+		},
+	};
 	const b2 = fetchBackend({ hosts: { "openrouter.ai": "https://openrouter.ai" }, inner, fetch: fakeFetch });
 	assert.deepEqual(await b2.lookup("github.com"), ["1.2.3.4"]);
 	b2.connect({ host: "1.2.3.4", port: 443 }, {});

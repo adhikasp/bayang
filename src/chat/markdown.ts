@@ -1,178 +1,236 @@
-// The agent's markdown. Pure: no DOM and no globals, so src/chat/markdown.test.ts
-// runs it in node against the exact strings kelir prints.
-import { icon } from "../ui/icon.ts";
-// Small, safe subset rendered for the agent: fenced code (with a copy button
-// and a language label), headings, bullet/numbered lists, blockquotes, rules,
-// tables, bold/italic/strikethrough, inline code and http(s) links. HTML is
-// escaped first, so nothing the model prints can become markup.
-export function esc(s) {
-	return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
+// The agent's markdown, in the transcript.
+//
+// Two libraries, both deliberately chosen over hand-rolling:
+//   marked       the parser. The hand-written version had a real stored-XSS
+//                (prose went to innerHTML unescaped while a comment claimed it
+//                was escaped) and a long tail of half-parsed edge cases.
+//   DOMPurify    the sanitiser that runs after it. Model output is untrusted:
+//                it comes from an LLM that reads the guest's files, and it lands
+//                in innerHTML on the origin whose localStorage holds the
+//                visitor's OpenRouter key. marked does not sanitise (it says so);
+//                this does, with no HTML allowed at all except what the renderer
+//                itself emits.
+//
+// Highlighting is @speed-highlight/core: real per-language grammars, ~8 KB, and
+// it emits its own spans, so the code text never reaches innerHTML unescaped
+// either (it escapes internally). The class names map onto this app's palette.
+import DOMPurify from "dompurify";
+import { Marked } from "marked";
+import { highlightHTML } from "@speed-highlight/core";
 
-export function inline(s) {
-	// s is already escaped; protect code spans while the other rules run.
-	const codes = [];
-	s = s.replace(/`([^`]+)`/g, (_, c) => {
-		codes.push(c);
-		return `\u0000${codes.length - 1}\u0000`;
-	});
-	s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
-	s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-	s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
-	s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
-	s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[Number(i)]}</code>`);
-	return s;
-}
+/** The Copy button's icon: markup this file owns, never model text. */
+const COPY_ICON = '<svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>';
 
-// A deliberately small highlighter: comments, strings, numbers, keywords and
-// shell variables, for the languages an agent actually prints in a terminal.
-const KW = {
-	sh: "if then else elif fi for while until do done case esac in function return export local readonly echo cd test exit set unset source alias trap shift break continue",
-	py: "def class import from as return if elif else for while in not and or is None True False try except finally with lambda yield pass raise global nonlocal async await break continue print",
-	js: "const let var function return if else for while do switch case break continue new class extends import export from default async await try catch finally throw typeof instanceof in of null undefined true false this void",
-	rs: "fn let mut pub struct enum impl trait use mod match if else for while loop return self Self true false const static ref move async await where as in unsafe",
-	c: "int char long short unsigned signed float double void struct enum typedef static const extern return if else for while do switch case break continue sizeof NULL include define",
-	go: "func package import var const type struct interface map chan return if else for range switch case break continue go defer select nil true false",
-	conf: "true false null yes no on off",
+let domPurify: ReturnType<typeof DOMPurify> | null = null;
+const purify = () => (domPurify ||= DOMPurify(window));
+
+/** Languages the guest actually prints in a terminal; an alias -> a grammar name. */
+const LANG: Record<string, string> = {
+	sh: "bash",
+	bash: "bash",
+	zsh: "bash",
+	shell: "bash",
+	console: "bash",
+	dockerfile: "bash",
+	py: "py",
+	python: "py",
+	js: "js",
+	javascript: "js",
+	mjs: "js",
+	ts: "ts",
+	typescript: "ts",
+	jsx: "js",
+	tsx: "ts",
+	json: "json",
+	jsonc: "json",
+	toml: "toml",
+	yaml: "yaml",
+	yml: "yaml",
+	ini: "toml",
+	rs: "rs",
+	rust: "rs",
+	c: "c",
+	h: "c",
+	cpp: "c",
+	"c++": "c",
+	java: "java",
+	go: "go",
+	html: "html",
+	xml: "xml",
+	css: "css",
+	md: "md",
+	markdown: "md",
+	diff: "diff",
+	sql: "sql",
+	yml2: "yaml",
 };
-const LANG = { sh: "sh", bash: "sh", zsh: "sh", shell: "sh", console: "sh", dockerfile: "sh", python: "py", py: "py", javascript: "js", js: "js", mjs: "js", ts: "js", typescript: "js", jsx: "js", tsx: "js", json: "conf", jsonc: "conf", toml: "conf", yaml: "conf", yml: "conf", ini: "conf", rust: "rs", rs: "rs", c: "c", cpp: "c", "c++": "c", h: "c", java: "c", go: "go" };
-const kwSets = Object.fromEntries(Object.entries(KW).map(([k, v]) => [k, new Set(v.split(" "))]));
-const hlCache = {};
-function hlRegex(kind) {
-	if (hlCache[kind]) return hlCache[kind];
-	const cmt = kind === "sh" || kind === "py" || kind === "conf" ? "(?<![\\w$\\{])#[^\\n]*" : "\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/";
-	const str = `"(?:\\\\.|[^"\\\\\\n])*"|'(?:\\\\.|[^'\\\\\\n])*'|\`(?:\\\\.|[^\`\\\\])*\``;
-	const vr = kind === "sh" ? "\\$\\{[^}\\n]*\\}|\\$[A-Za-z_]\\w*|\\$[0-9@#?!*$-]" : "(?!)";
-	return (hlCache[kind] = new RegExp(`(${cmt})|(${str})|(${vr})|(\\b\\d+(?:\\.\\d+)?\\b)|([A-Za-z_][\\w-]*)`, "g"));
-}
-export function highlight(code, lang) {
-	const kind = LANG[String(lang || "").toLowerCase()];
-	if (!kind || code.length > 20000) return esc(code);
-	const kws = kwSets[kind];
-	const re = hlRegex(kind);
-	re.lastIndex = 0;
-	let out = "", last = 0, m;
-	while ((m = re.exec(code))) {
-		out += esc(code.slice(last, m.index));
-		const t = m[0];
-		const cls = m[1] ? "c" : m[2] ? "s" : m[3] ? "v" : m[4] ? "n" : kws.has(t) ? "k" : "";
-		out += cls ? `<span class="tok-${cls}">${esc(t)}</span>` : esc(t);
-		last = m.index + t.length;
-		if (t.length === 0) re.lastIndex++;
+
+/** Escape text that will be placed in HTML by hand (copy buttons, labels). */
+export const esc = (s: unknown): string =>
+	String(s ?? "")
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;");
+
+/**
+ * speed-highlight's own class names -> this page's tok-* tokens. Kept as a map
+ * so the design tokens in style.css stay the only place colour is decided.
+ */
+const KIND: Record<string, string> = {
+	kwd: "k",
+	kw: "k",
+	str: "s",
+	num: "n",
+	cmnt: "c",
+	var: "v",
+	oper: "o",
+	fn: "f",
+	func: "f",
+	bool: "k",
+};
+
+/**
+ * One fenced block's body -> highlighted HTML. Async because speed-highlight
+ * loads a grammar module per language on demand (it remembers it afterwards).
+ * The grammar escapes the text itself, so nothing here reaches innerHTML raw.
+ * A language the guest prints that has no grammar, or a pathological block, is
+ * escaped and left plain: highlighting is never worth a blank message.
+ */
+export async function highlight(code: string, lang?: string): Promise<string> {
+	const name = LANG[String(lang || "").toLowerCase()];
+	if (!name || code.length > 60000) return esc(code);
+	try {
+		const html = await highlightHTML(code, name, { block: false });
+		return html.replace(/shj-syn-(\w+)/g, (_m, k) => `tok-${KIND[k] || ""}`);
+	} catch {
+		return esc(code);
 	}
-	return out + esc(code.slice(last));
 }
 
-export function codeBlock(body, lang) {
-	const label = `<span>${esc(lang || "text")}</span>`;
-	return `<div class="code"><div class="code-head">${label}<button class="copy" type="button" data-code="${esc(body)}">${icon("copy")}<span>Copy</span></button></div><pre>${highlight(body, lang)}</pre></div>`;
+function codeBlock(body: string, lang?: string): string {
+	const tag = String(lang || "text");
+	// `marked` is synchronous; the body starts escaped and is replaced with the
+	// highlighted version once the grammar module arrives (upgradeCode below).
+	return (
+		`<div class="code" data-lang="${esc(tag)}"><div class="code-head"><span>${esc(tag)}</span>` +
+		`<button class="copy" type="button" data-code="${esc(body)}">${COPY_ICON}<span>Copy</span></button></div>` +
+		`<pre>${esc(body)}</pre></div>`
+	);
 }
 
-export function renderMarkdown(text) {
-	text = String(text || "").replace(/\r\n/g, "\n");
-	const out = [];
-	const fences = text.split(/^```/m);
-	for (let i = 0; i < fences.length; i++) {
-		if (i % 2 === 1) {
-			// opening fence: first line may be a language tag
-			const nl = fences[i].indexOf("\n");
-			const tag = (nl >= 0 ? fences[i].slice(0, nl) : fences[i]).trim();
-			const body = nl >= 0 ? fences[i].slice(nl + 1) : "";
-			out.push(codeBlock(body.replace(/\n$/, ""), tag));
-			continue;
-		}
-		// Escaped here, not inside inline(): inline()'s rules match the *prose*, and
-		// the only way model output becomes markup is if this line lets it. (It did:
-		// until 2026-12-06 prose went to innerHTML raw, so a reply containing
-		// <img onerror=…> ran as markup on the origin that holds the OpenRouter key.)
-		out.push(renderProse(esc(fences[i])));
-	}
-	return out.join("");
+/**
+ * Highlight the code blocks in a just-inserted transcript node, in place. The
+ * source text rides on the block's own Copy button (data-code), unescaped by the
+ * browser when read back, so this never re-parses the markdown looking for
+ * fences. A language without a grammar, or a failure, keeps the escaped text.
+ */
+export async function upgradeCode(root: ParentNode): Promise<void> {
+	const blocks = [...root.querySelectorAll<HTMLElement>(".code[data-lang]")];
+	await Promise.all(
+		blocks.map(async (box) => {
+			const pre = box.querySelector("pre");
+			const btn = box.querySelector<HTMLElement>(".copy");
+			if (!pre || !btn || pre.dataset.hl === "1") return;
+			pre.dataset.hl = "1";
+			// Sanitised again on the way in: the grammar escapes its input, but the
+			// only markup this may produce is spans with a token class.
+			const html = purify().sanitize(await highlight(btn.dataset.code || "", box.dataset.lang), {
+				ALLOWED_TAGS: ["span"],
+				ALLOWED_ATTR: ["class"],
+			});
+			// Written even when the node is still detached: the transcript appends a
+			// bubble before the grammar module has arrived, so this often runs early.
+			if (html) pre.innerHTML = html;
+		}),
+	);
 }
 
-export function renderProse(src) {
-	const lines = src.split("\n");
-	const html = [];
-	let list = null; // { tag, items: [] }
-	let para = [];
-	let quote = [];
-	const flushPara = () => {
-		if (para.length) {
-			html.push(`<p>${para.map(inline).join("<br>")}</p>`);
-			para = [];
-		}
-	};
-	const flushQuote = () => {
-		if (quote.length) {
-			html.push(`<blockquote>${quote.map(inline).join("<br>")}</blockquote>`);
-			quote = [];
-		}
-	};
-	const flushList = () => {
-		if (list) {
-			html.push(`<${list.tag}>${list.items.map((it) => `<li>${inline(it)}</li>`).join("")}</${list.tag}>`);
-			list = null;
-		}
-	};
-	const flushAll = () => { flushPara(); flushQuote(); flushList(); };
+let marked: Marked | null = null;
 
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i].replace(/\s+$/, "");
-		if (!line.trim()) {
-			flushAll();
-			continue;
-		}
-		let m;
-		if ((m = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/))) {
-			flushAll();
-			const n = m[1].length;
-			html.push(`<h${n}>${inline(m[2])}</h${n}>`);
-			continue;
-		}
-		if (/^\s{0,3}([-*_])\1{2,}\s*$/.test(line)) {
-			flushAll();
-			html.push("<hr>");
-			continue;
-		}
-		if ((m = line.match(/^\s{0,3}>\s?(.*)$/))) {
-			flushPara(); flushList();
-			quote.push(m[1]);
-			continue;
-		}
-		flushQuote();
-		if ((m = line.match(/^\s*([-*+])\s+(.*)$/)) || (m = line.match(/^\s*(\d{1,3})[.)]\s+(.*)$/))) {
-			flushPara();
-			const ordered = /^\d/.test(m[1]);
-			const tag = ordered ? "ol" : "ul";
-			if (!list || list.tag !== tag) {
-				flushList();
-				list = { tag, items: [] };
-			}
-			list.items.push(m[2]);
-			continue;
-		}
-		// table: a pipe row directly above a separator row
-		if (line.includes("|") && /^\s*\|?[\s:|-]{3,}\|?\s*$/.test(lines[i + 1] || "")) {
-			flushAll();
-			const cells = (l) => l.replace(/^\s*\||\|\s*$/g, "").split("|").map((c) => c.trim());
-			const head = cells(line);
-			const rows = [];
-			let j = i + 2;
-			while (j < lines.length && lines[j].includes("|") && lines[j].trim()) {
-				rows.push(cells(lines[j]));
-				j++;
-			}
-			html.push(
-				`<div class="tbl"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${rows
-					.map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`)
-					.join("")}</tbody></table></div>`,
-			);
-			i = j - 1;
-			continue;
-		}
-		flushList();
-		para.push(line);
-	}
-	flushAll();
-	return html.join("");
+function getMarked(): Marked {
+	if (marked) return marked;
+	const m = new Marked({
+		gfm: true,
+		breaks: true,
+		async: false,
+	});
+	// Fenced code keeps the app's own header (language label + Copy button).
+	m.use({
+		renderer: {
+			code({ text, lang }) {
+				return codeBlock(text.replace(/\n$/, ""), lang);
+			},
+			// Links leave the page, never inherit the opener, and never carry a referrer.
+			link({ href, title, tokens }) {
+				const label = this.parser.parseInline(tokens);
+				const t = title ? ` title="${esc(title)}"` : "";
+				return `<a href="${esc(href)}" target="_blank" rel="noreferrer noopener"${t}>${label}</a>`;
+			},
+			// Images are not rendered from model output: a chat reply has no business
+			// loading a remote pixel, and this origin holds the visitor's key.
+			image({ text }) {
+				return esc(text || "");
+			},
+		},
+	});
+	marked = m;
+	return m;
+}
+
+/**
+ * Model text -> safe HTML for the transcript. Pure, so markdown.test.ts runs it
+ * with jsdom; the sanitiser is the last step in production and the parser itself
+ * is still escape-first for anything it does not understand.
+ */
+export function renderMarkdown(text: unknown): string {
+	const src = String(text ?? "").replace(/\r\n/g, "\n");
+	if (!src.trim()) return "";
+	const raw = getMarked().parse(src, { async: false }) as string;
+	const clean = purify().sanitize(raw, {
+		ALLOWED_TAGS: [
+			"p",
+			"br",
+			"hr",
+			"h1",
+			"h2",
+			"h3",
+			"h4",
+			"h5",
+			"h6",
+			"strong",
+			"em",
+			"del",
+			"code",
+			"pre",
+			"ul",
+			"ol",
+			"li",
+			"blockquote",
+			"a",
+			"table",
+			"thead",
+			"tbody",
+			"tr",
+			"th",
+			"td",
+			"div",
+			"span",
+			"button",
+		],
+		ALLOWED_ATTR: ["href", "title", "class", "target", "rel", "type", "data-code", "aria-hidden"],
+		// No inline event handlers, no style, no src: a reply cannot script this page
+		// or make it fetch anything.
+		FORBID_ATTR: ["style", "src", "srcset", "onerror", "onload", "onclick", "formaction", "action"],
+		ALLOW_DATA_ATTR: true,
+		// A tag that is not allowed is dropped but its text is kept.
+		KEEP_CONTENT: true,
+	});
+	// The Copy button's icon is ours, not the model's: the sanitiser refuses <svg>
+	// outright, so it is added back here, after the arbitrary part is gone.
+	if (!clean.includes('class="copy"')) return clean;
+	const box = document.createElement("div");
+	box.innerHTML = clean;
+	for (const b of box.querySelectorAll(".copy")) b.insertAdjacentHTML("afterbegin", COPY_ICON);
+	return box.innerHTML;
 }

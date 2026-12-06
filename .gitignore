@@ -15,6 +15,10 @@ test/shots/
 # Throwaway benching harnesses (scratch-bench/): not part of the app.
 scratch-bench/
 
+# Playwright's artifacts (traces, error contexts, screenshots of failures)
+test-results/
+playwright-report/
+
 # Vite/vitest/ts caches
 .vite/
 coverage/

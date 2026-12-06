@@ -16,10 +16,13 @@ const dry = process.argv.includes("--dry-run");
 if (!fs.existsSync(path.join(DIST, "index.html"))) throw new Error("dist/ missing: run `npm run build` first");
 
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), "bayang-deploy-"));
-const sh = (cmd, args) => { const r = spawnSync(cmd, args, { stdio: "inherit" }); if (r.status !== 0) throw new Error(`${cmd} failed (${r.status})`); };
+const sh = (cmd, args) => {
+	const r = spawnSync(cmd, args, { stdio: "inherit" });
+	if (r.status !== 0) throw new Error(`${cmd} failed (${r.status})`);
+};
 try {
 	sh("cp", ["-a", `${DIST}/.`, stage]);
-	const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
+	const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
 	for (const f of walk(stage).filter((f) => /\.(html|mjs|js|css|wasm|json|svg|txt)$/.test(f))) {
 		sh("gzip", ["-9kf", f]);
 		sh("brotli", ["-q", "11", "-kf", f]);

@@ -7,10 +7,17 @@ import fs from "node:fs";
 import { chromium } from "playwright-core";
 
 const URL = process.env.APP_URL || "http://127.0.0.1:8791/";
+// window.__kelir* (the test handles) ship only when ?debug is on.
+const debugUrl = (u) => (u.includes("?") ? u + "&debug" : u + "?debug");
+
 const WISP = process.env.WISP || "wss://wisp.nase-herring.ts.net/";
 const EXE = process.env.CHROME_PATH || chromium.executablePath();
 let key = process.env.OPENROUTER_API_KEY || "";
-if (!key) { try { key = /^OPENROUTER_API_KEY=(.*)$/m.exec(fs.readFileSync(".env", "utf8"))?.[1]?.replace(/^"|"$/g, "") || ""; } catch {} }
+if (!key) {
+	try {
+		key = /^OPENROUTER_API_KEY=(.*)$/m.exec(fs.readFileSync(".env", "utf8"))?.[1]?.replace(/^"|"$/g, "") || "";
+	} catch {}
+}
 if (!key) throw new Error("no OPENROUTER_API_KEY");
 const SHOTS = process.env.SHOTS || "test/shots";
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -26,23 +33,35 @@ const page = await ctx.newPage();
 const errs = [];
 page.on("pageerror", (e) => errs.push("pageerror: " + e.message));
 let fails = 0;
-const check = (name, ok, info = "") => { console.log(ok ? "PASS" : "FAIL", name, info); if (!ok) fails++; };
+const check = (name, ok, info = "") => {
+	console.log(ok ? "PASS" : "FAIL", name, info);
+	if (!ok) fails++;
+};
 
 async function waitUntil(p, fn, label = "", timeout = 240000) {
 	const t0 = Date.now();
 	for (;;) {
-		try { if (await p.evaluate(fn)) return; } catch {}
+		try {
+			if (await p.evaluate(fn)) return;
+		} catch {}
 		if (Date.now() - t0 > timeout) throw new Error("timeout waiting for " + label);
 		await p.waitForTimeout(800);
 	}
 }
-const waitReady = (p, label = "") => waitUntil(p, () => ["ok", "err"].includes(document.querySelector("#status")?.className) && !!window.__kelir, "ready " + label);
+const waitReady = (p, label = "") =>
+	waitUntil(p, () => ["ok", "err"].includes(document.querySelector("#status")?.className) && !!window.__kelir, "ready " + label);
 const pickerVisible = (p) => waitUntil(p, () => !document.querySelector("#picker")?.classList.contains("hidden"), "picker", 120000);
-const guest = (p, cmd) => p.evaluate(async (c) => {
-	const r = await window.__kelir.kernel.exec("sh", ["-lc", c], { timeout: 60000 });
-	return ((r.stdout || "") + (r.stderr ? "\n" + r.stderr : "")).trim();
-}, cmd);
-const guestSync = (p) => p.evaluate(async () => { try { await window.__kelir.kernel.sync({ timeout: 15000 }); } catch {} });
+const guest = (p, cmd) =>
+	p.evaluate(async (c) => {
+		const r = await window.__kelir.kernel.exec("sh", ["-lc", c], { timeout: 60000 });
+		return ((r.stdout || "") + (r.stderr ? "\n" + r.stderr : "")).trim();
+	}, cmd);
+const guestSync = (p) =>
+	p.evaluate(async () => {
+		try {
+			await window.__kelir.kernel.sync({ timeout: 15000 });
+		} catch {}
+	});
 async function memKb(p) {
 	const out = await guest(p, "awk '/MemTotal/{print $2}' /proc/meminfo");
 	return Number(String(out).split("\n")[0]);
@@ -55,9 +74,12 @@ const openMachineTab = async (p) => {
 };
 
 // 1. Default machine boots straight in (no picker), 2048 MiB / 1 CPU in Direct mode.
-await page.goto(URL, { waitUntil: "domcontentloaded" });
+await page.goto(debugUrl(URL), { waitUntil: "domcontentloaded" });
 await waitReady(page, "default");
-check("default boots straight in, no picker", await page.evaluate(() => document.querySelector("#picker").classList.contains("hidden") && window.__kelir.activeMachine().id === "default"));
+check(
+	"default boots straight in, no picker",
+	await page.evaluate(() => document.querySelector("#picker").classList.contains("hidden") && window.__kelir.activeMachine().id === "default"),
+);
 const aMem = await memKb(page);
 check("default RAM ~2048 MiB", memOk(aMem, 2048), `MemTotal=${aMem}kB`);
 check("default CPUs = 1 (Direct clamp)", (await guest(page, "nproc")) === "1");
@@ -72,7 +94,11 @@ await page.fill("#machine-name", "TestB");
 await page.selectOption("#machine-mem", "1024");
 await page.selectOption("#machine-cpus", "2");
 await page.click("#machine-new");
-await waitUntil(page, () => window.__kelir?.activeMachine?.().name === "TestB" && document.querySelector("#status")?.className === "ok", "B booted after create");
+await waitUntil(
+	page,
+	() => window.__kelir?.activeMachine?.().name === "TestB" && document.querySelector("#status")?.className === "ok",
+	"B booted after create",
+);
 const bInfo = await page.evaluate(() => window.__kelir.activeMachine());
 check("switched to B", bInfo.name === "TestB" && bInfo.memMiB === 1024 && bInfo.cpus === 2, JSON.stringify(bInfo));
 check("B does not see A's file", (await guest(page, "test -f ~/machine-a.txt && echo yes || echo no")) === "no");
@@ -88,7 +114,7 @@ const bId = bInfo.id;
 
 // 3. A second tab (same context) sees B in use, cannot boot it, but can boot A.
 const page2 = await ctx.newPage();
-await page2.goto(URL, { waitUntil: "domcontentloaded" });
+await page2.goto(debugUrl(URL), { waitUntil: "domcontentloaded" });
 await pickerVisible(page2);
 check("second tab gets the picker while B is booted", true);
 const bRow2 = page2.locator(".machine-row", { hasText: "TestB" }).first();
@@ -137,7 +163,11 @@ await page.locator('#set-nav [data-tab="network"]').click();
 await page.locator('input[name="net"][value="custom"]').click();
 await page.fill("#set-wisp", WISP);
 await page.click("#set-save");
-await waitUntil(page, () => window.__kelir?.activeMachine?.().net === "custom" && document.querySelector("#status")?.className === "ok", "A booted in Wisp mode");
+await waitUntil(
+	page,
+	() => window.__kelir?.activeMachine?.().net === "custom" && document.querySelector("#status")?.className === "ok",
+	"A booted in Wisp mode",
+);
 check("Wisp guest CPUs = 2", (await guest(page, "nproc")) === "2");
 const wMem = await memKb(page);
 check("Wisp guest RAM ~1024 MiB", memOk(wMem, 1024), `MemTotal=${wMem}kB`);
@@ -147,19 +177,36 @@ await page.screenshot({ path: `${SHOTS}/machines-wisp.png` });
 const mob = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
 await mob.addInitScript((k) => {
 	localStorage.setItem("bayang.settings", JSON.stringify({ key: k, provider: "openrouter", net: "fetch", wisp: "", model: "stealth/tinsel-alpha" }));
-	localStorage.setItem("bayang.machines", JSON.stringify([
-		{ id: "default", name: "Default", memMiB: 2048, cpus: 1, provider: "openrouter", model: "", net: "fetch", wisp: "", createdAt: 1, lastUsed: 2 },
-		{ id: "m-test", name: "TestB", memMiB: 1024, cpus: 2, provider: "openrouter", model: "", net: "custom", wisp: "wss://example/", createdAt: 1, lastUsed: 1 },
-	]));
+	localStorage.setItem(
+		"bayang.machines",
+		JSON.stringify([
+			{ id: "default", name: "Default", memMiB: 2048, cpus: 1, provider: "openrouter", model: "", net: "fetch", wisp: "", createdAt: 1, lastUsed: 2 },
+			{
+				id: "m-test",
+				name: "TestB",
+				memMiB: 1024,
+				cpus: 2,
+				provider: "openrouter",
+				model: "",
+				net: "custom",
+				wisp: "wss://example/",
+				createdAt: 1,
+				lastUsed: 1,
+			},
+		]),
+	);
 	localStorage.setItem("bayang.activeMachine", "default");
 }, key);
 const mpage = await mob.newPage();
-await mpage.goto(URL, { waitUntil: "domcontentloaded" });
+await mpage.goto(debugUrl(URL), { waitUntil: "domcontentloaded" });
 await pickerVisible(mpage);
 check("mobile picker shows both machines", /TestB/.test(await mpage.innerText("#picker-list")));
 await mpage.screenshot({ path: `${SHOTS}/machines-picker-mobile.png` });
 await mob.close();
 
-if (errs.length) { console.log("ERRORS\n" + errs.slice(0, 8).join("\n")); fails++; }
+if (errs.length) {
+	console.log("ERRORS\n" + errs.slice(0, 8).join("\n"));
+	fails++;
+}
 await browser.close();
 process.exit(fails ? 1 : 0);

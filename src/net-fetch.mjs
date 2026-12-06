@@ -25,16 +25,41 @@ const MAX_BODY = 32 * 1024 * 1024;
 
 // Headers that belong to the guest's connection, not to the replayed request.
 const DROP_REQ = new Set([
-	"host", "connection", "keep-alive", "content-length", "transfer-encoding", "expect",
-	"upgrade", "te", "trailer", "proxy-connection", "proxy-authorization", "accept-encoding",
+	"host",
+	"connection",
+	"keep-alive",
+	"content-length",
+	"transfer-encoding",
+	"expect",
+	"upgrade",
+	"te",
+	"trailer",
+	"proxy-connection",
+	"proxy-authorization",
+	"accept-encoding",
 ]);
 // Headers fetch() already decoded or that describe the framing we rewrite.
-const DROP_RES = new Set([
-	"content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive",
-	"set-cookie", "set-cookie2",
-]);
+const DROP_RES = new Set(["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive", "set-cookie", "set-cookie2"]);
 
-const REASONS = { 200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently", 302: "Found", 304: "Not Modified", 400: "Bad Request", 401: "Unauthorized", 402: "Payment Required", 403: "Forbidden", 404: "Not Found", 408: "Request Timeout", 413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway", 503: "Service Unavailable" };
+const REASONS = {
+	200: "OK",
+	201: "Created",
+	204: "No Content",
+	301: "Moved Permanently",
+	302: "Found",
+	304: "Not Modified",
+	400: "Bad Request",
+	401: "Unauthorized",
+	402: "Payment Required",
+	403: "Forbidden",
+	404: "Not Found",
+	408: "Request Timeout",
+	413: "Payload Too Large",
+	429: "Too Many Requests",
+	500: "Internal Server Error",
+	502: "Bad Gateway",
+	503: "Service Unavailable",
+};
 
 function concat(a, b) {
 	if (!a.length) return b;
@@ -54,8 +79,14 @@ function indexOfCRLFCRLF(buf) {
 function refused(ev, code = "ECONNREFUSED") {
 	queueMicrotask(() => ev.onClose(Object.assign(new Error(code), { code })));
 	return {
-		write() {}, end() {}, destroy() {}, pause() {}, resume() {},
-		get buffered() { return 0; },
+		write() {},
+		end() {},
+		destroy() {},
+		pause() {},
+		resume() {},
+		get buffered() {
+			return 0;
+		},
 	};
 }
 
@@ -104,10 +135,20 @@ export function fetchBackend({ hosts, inner, log = () => {}, fetch: fetchImpl } 
 		};
 		const abortAll = () => finish(new Error("backend closed"));
 		open.add(abortAll);
-		queueMicrotask(() => { if (!dead) ev.onConnect(); });
+		queueMicrotask(() => {
+			if (!dead) ev.onConnect();
+		});
 
-		const need = () => new Promise((res) => { wake = res; });
-		const waitResume = async () => { while (paused && !dead) await new Promise((res) => { resumeFn = res; }); };
+		const need = () =>
+			new Promise((res) => {
+				wake = res;
+			});
+		const waitResume = async () => {
+			while (paused && !dead)
+				await new Promise((res) => {
+					resumeFn = res;
+				});
+		};
 
 		// Read until `buf` holds a full request head; null when the guest closed first.
 		async function readHead() {
@@ -156,7 +197,9 @@ export function fetchBackend({ hosts, inner, log = () => {}, fetch: fetchImpl } 
 				if (!Number.isFinite(size) || size < 0) throw Object.assign(new Error("bad chunk size"), { status: 400 });
 				if (size === 0) {
 					// trailers, up to the blank line
-					while ((await readLine()) !== "") { /* skip */ }
+					while ((await readLine()) !== "") {
+						/* skip */
+					}
 					return out;
 				}
 				out = concat(out, await readN(size));
@@ -167,7 +210,9 @@ export function fetchBackend({ hosts, inner, log = () => {}, fetch: fetchImpl } 
 
 		function simple(status, text, close) {
 			const body = enc.encode(text + "\n");
-			emit(`HTTP/1.1 ${status} ${REASONS[status] || ""}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: ${close ? "close" : "keep-alive"}\r\n\r\n`);
+			emit(
+				`HTTP/1.1 ${status} ${REASONS[status] || ""}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: ${close ? "close" : "keep-alive"}\r\n\r\n`,
+			);
 			emit(body);
 		}
 
@@ -176,12 +221,18 @@ export function fetchBackend({ hosts, inner, log = () => {}, fetch: fetchImpl } 
 			if (head === null) return false;
 			const lines = head.split("\r\n");
 			const m = /^([A-Z]+) (\S+) HTTP\/1\.[01]$/.exec(lines[0]);
-			if (!m) { simple(400, "bad request", true); return false; }
+			if (!m) {
+				simple(400, "bad request", true);
+				return false;
+			}
 			const [, method, target] = m;
 			const headers = [];
 			for (const l of lines.slice(1)) {
 				const i = l.indexOf(":");
-				if (i <= 0) { simple(400, "bad header", true); return false; }
+				if (i <= 0) {
+					simple(400, "bad header", true);
+					return false;
+				}
 				headers.push([l.slice(0, i).trim().toLowerCase(), l.slice(i + 1).trim()]);
 			}
 			const get = (k) => headers.find(([h]) => h === k)?.[1];
@@ -192,12 +243,18 @@ export function fetchBackend({ hosts, inner, log = () => {}, fetch: fetchImpl } 
 			if (/chunked/i.test(get("transfer-encoding") || "")) body = await readChunked();
 			else if (get("content-length")) {
 				const len = Number(get("content-length"));
-				if (!Number.isInteger(len) || len < 0) { simple(400, "bad content-length", true); return false; }
+				if (!Number.isInteger(len) || len < 0) {
+					simple(400, "bad content-length", true);
+					return false;
+				}
 				body = len ? await readN(len) : null;
 			}
 
 			const path = /^https?:\/\//i.test(target) ? target.replace(/^https?:\/\/[^/]*/i, "") || "/" : target;
-			if (!path.startsWith("/")) { simple(400, "bad target", true); return false; }
+			if (!path.startsWith("/")) {
+				simple(400, "bad target", true);
+				return false;
+			}
 			const url = route.origin + path;
 			const h = new Headers();
 			for (const [k, v] of headers) if (!DROP_REQ.has(k)) h.append(k, v);
@@ -236,7 +293,10 @@ export function fetchBackend({ hosts, inner, log = () => {}, fetch: fetchImpl } 
 			try {
 				for (;;) {
 					await waitResume();
-					if (dead) { reader.cancel().catch(() => {}); return false; }
+					if (dead) {
+						reader.cancel().catch(() => {});
+						return false;
+					}
 					const { value, done } = await reader.read();
 					if (done) break;
 					if (!value?.length) continue;
@@ -282,7 +342,10 @@ export function fetchBackend({ hosts, inner, log = () => {}, fetch: fetchImpl } 
 				buf = concat(buf, data);
 				wake?.();
 			},
-			end() { ended = true; wake?.(); },
+			end() {
+				ended = true;
+				wake?.();
+			},
 			destroy() {
 				if (dead) return;
 				dead = true;
@@ -291,9 +354,17 @@ export function fetchBackend({ hosts, inner, log = () => {}, fetch: fetchImpl } 
 				wake?.();
 				resumeFn?.();
 			},
-			pause() { paused = true; },
-			resume() { paused = false; resumeFn?.(); resumeFn = null; },
-			get buffered() { return 0; },
+			pause() {
+				paused = true;
+			},
+			resume() {
+				paused = false;
+				resumeFn?.();
+				resumeFn = null;
+			},
+			get buffered() {
+				return 0;
+			},
 		};
 	}
 

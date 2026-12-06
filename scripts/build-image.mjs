@@ -16,7 +16,9 @@ import { spawnSync } from "node:child_process";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const VENDOR = path.join(ROOT, "vendor");
 const OUT = path.join(VENDOR, "image.erofs");
-const TAG = process.env.UNKERNEL_TAG || JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules/unkernel/package.json"), "utf8")).version.replace(/^0\.3\.0-/, "v0.3.0-");
+const TAG =
+	process.env.UNKERNEL_TAG ||
+	JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules/unkernel/package.json"), "utf8")).version.replace(/^0\.3\.0-/, "v0.3.0-");
 const PACKAGES = process.env.IMAGE_PACKAGES || "bash git curl python3";
 const mb = (p) => (fs.statSync(p).size / 1e6).toFixed(1) + " MB";
 const mtime = (p) => (fs.existsSync(p) ? fs.statSync(p).mtimeMs : 0);
@@ -43,11 +45,14 @@ const elfMachine = (p) => {
 	return b.length > 20 && b[0] === 0x7f && b[1] === 0x45 ? b.readUInt16LE(18) : 0;
 };
 if (process.env.KELIR_BIN) {
-	if (elfMachine(process.env.KELIR_BIN) !== 183) throw new Error(`KELIR_BIN=${process.env.KELIR_BIN} is not an aarch64 ELF (the guest is ARM64; see README "Getting a kelir binary")`);
+	if (elfMachine(process.env.KELIR_BIN) !== 183)
+		throw new Error(`KELIR_BIN=${process.env.KELIR_BIN} is not an aarch64 ELF (the guest is ARM64; see README "Getting a kelir binary")`);
 	fs.copyFileSync(process.env.KELIR_BIN, kelir);
 	fs.chmodSync(kelir, 0o755);
 } else if (process.env.ALLOW_HOST_KELIR !== "1" && fs.existsSync(kelir) && elfMachine(kelir) !== 183) {
-	throw new Error("vendor/kelir is not an aarch64 ELF: the guest would boot and every command would fail. Rebuild with KELIR_BIN=/path/to/static-aarch64-kelir.");
+	throw new Error(
+		"vendor/kelir is not an aarch64 ELF: the guest would boot and every command would fail. Rebuild with KELIR_BIN=/path/to/static-aarch64-kelir.",
+	);
 }
 if (!fs.existsSync(kelir)) throw new Error("vendor/kelir is missing: set KELIR_BIN=/path/to/static-aarch64-kelir (README: Getting a kelir binary)");
 
@@ -64,9 +69,18 @@ run("docker", ["build", "-q", "-t", "bayang-bake", "image"]);
 const out = fs.mkdtempSync(path.join(VENDOR, "out-"));
 try {
 	run("docker", [
-		"run", "--rm", "-e", `PACKAGES=${PACKAGES}`,
-		"-v", `${stock}:/in/alpine.erofs:ro`, "-v", `${kelir}:/in/kelir:ro`,
-		"-v", `${path.join(ROOT, "image/prompt.md")}:/in/prompt.md:ro`, "-v", `${out}:/out`,
+		"run",
+		"--rm",
+		"-e",
+		`PACKAGES=${PACKAGES}`,
+		"-v",
+		`${stock}:/in/alpine.erofs:ro`,
+		"-v",
+		`${kelir}:/in/kelir:ro`,
+		"-v",
+		`${path.join(ROOT, "image/prompt.md")}:/in/prompt.md:ro`,
+		"-v",
+		`${out}:/out`,
 		"bayang-bake",
 	]);
 	fs.copyFileSync(path.join(out, "image.erofs"), OUT);

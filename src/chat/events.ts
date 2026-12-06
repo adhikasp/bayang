@@ -69,7 +69,15 @@ export function reduce(s: ReducerState, ev: any, { live = true } = {}): { state:
 			break;
 
 		case "session_started":
-			if (live) push({ kind: "status", state: "working", model: String(ev.model || "").split("/").pop() || "" });
+			if (live)
+				push({
+					kind: "status",
+					state: "working",
+					model:
+						String(ev.model || "")
+							.split("/")
+							.pop() || "",
+				});
 			break;
 
 		case "step_started":

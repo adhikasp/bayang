@@ -11,7 +11,8 @@ function copyDir(from, to, skip = () => false, top = true) {
 	fs.mkdirSync(to, { recursive: true });
 	for (const e of fs.readdirSync(from, { withFileTypes: true })) {
 		if (skip(e.name, top)) continue;
-		const a = path.join(from, e.name), b = path.join(to, e.name);
+		const a = path.join(from, e.name),
+			b = path.join(to, e.name);
 		if (e.isDirectory()) copyDir(a, b, skip, false);
 		else fs.copyFileSync(a, b);
 	}
