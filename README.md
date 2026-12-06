@@ -1,30 +1,111 @@
+<div align="center">
+
 # bayang
 
-A full AI agent running entirely in your browser: the [kelir](https://github.com/adhikasp/kelir)
-agent harness, with its own sandboxed Linux machine inside the tab. You type into a chat; the agent answers, runs
-bash, edits files — all inside a wasm Linux VM on your own machine. The disk
-persists in the browser, so it survives reloads.
+**A full AI agent that lives in a browser tab.**<br>
+Its own Linux machine, its own disk, a shell it can actually use. Nothing to install and no server behind it.
 
-**There is no server.** `npm run build` produces `dist/`, a folder of static
-files: serve it with nginx, Caddy, `python3 -m http.server`, GitHub Pages, anything.
-You connect OpenRouter with one click — or paste a key if you'd rather — and it is kept in your
-browser's `localStorage`; it is only ever sent to OpenRouter.
+[**Try it → bayang.adhikasp.id**](https://bayang.adhikasp.id) · [How it works](#how-it-works) · [Run it yourself](#run-it-yourself)
 
+<img src="docs/img/hero.png" alt="bayang's start screen: a Linux 7.3 aarch64 machine with 2 GB RAM, ready for a prompt" width="860">
+
+</div>
+
+Ask for something and the agent plans it, runs bash, reads and writes files, and fixes its own
+mistakes. It does all of that on a real Linux kernel compiled to WebAssembly, running inside your
+tab. Close the tab and the machine sleeps. Come back tomorrow and `/home/user` is still there.
+
+bayang is the [kelir](https://github.com/adhikasp/kelir) agent harness on top of
+[unkernel](https://unkernel.dev) (Linux in wasm), wrapped in a chat UI. The whole thing is a folder of
+static files.
+
+## Why you might want it
+
+- **A sandbox you can hand to an agent.** It can `rm -rf /` and the worst case is a reset button in Settings.
+  The guest sees your tab and nothing else. By default it can reach OpenRouter and no other host.
+- **Zero setup.** Open the link, press *Connect OpenRouter* and you are talking to an agent on a free
+  model. The key it mints is capped at one cent and expires in a week.
+- **Keyless and offline.** Pick *On-device* and a 1.7B model downloads once (750 MB), then runs in the
+  tab on WebGPU. No account, no network, no one else's server.
+- **Your phone is a first-class client.** Install it as a PWA, share a web page or a file from Android
+  straight into a chat, and the screen stays awake while the agent works.
+- **Many machines.** Keep a scratch box, a project box and a throwaway one, each with its own disk,
+  RAM, CPUs, model and chat history.
+- **Easy to host or fork.** `npm run build` writes `dist/`. Put it on nginx, Caddy, GitHub Pages or
+  `python3 -m http.server`.
+
+## Things to ask it
+
+| Prompt | What happens |
+|---|---|
+| *"What machine am I running on? Show me the kernel, CPU and memory."* | `uname`, `free`, `/proc/cpuinfo`: a Linux 7.3 aarch64 guest with 2 GB of RAM. |
+| *"Write a Python script that prints the first 100 primes, run it, then time it."* | CPython 3.14 is in the image, so it writes the file, runs it and reports. |
+| *"Clone github.com/adhikasp/bayang and tell me how its tests are laid out."* | `git clone`, then reading the tree. The guest needs a [Wisp mode](#network-modes-settings--network) to reach GitHub. |
+| *"Benchmark this machine."* | See how fast Linux in wasm really is. |
+| *"Tour the filesystem and tell me what is installed."* | Mounts, disk usage and the baked-in toolbox: bash, git, curl, python. |
+
+<p align="center">
+  <img src="docs/img/mobile-chat.png" alt="bayang on a phone: the agent runs uname, free and cpuinfo and shows the output in an expandable tool call" width="300">
+</p>
+
+## How it works
+
+```mermaid
+flowchart LR
+  you([You]) -->|message| ui[Chat UI<br/>app.mjs]
+  subgraph tab [Your browser tab]
+    ui -->|"kelir run --json"| vm
+    subgraph vm [unkernel · Linux 7.3 in wasm]
+      kelir[kelir agent] --> tools[bash · git · curl · python]
+      tools --> disk[("/home/user")]
+    end
+    vm -->|"HTTP to openrouter.ai"| net[Net backend<br/>net-fetch.mjs]
+    vm -->|"HTTP to local.llm"| llm[wllama + WebGPU<br/>on-device model]
+    disk -.->|sync| store[("IndexedDB / OPFS")]
+  end
+  net -->|"fetch()"| or[OpenRouter]
+  ui -.->|renders events| you
 ```
-browser tab
-├─ unkernel (wasm) ── Alpine (our baked image: bash git curl kelir) ── tools
-│                                   └── OpenRouter, via one of:
-│                                        · direct   the page's own fetch()      (default)
-│                                        · Wisp     a WebSocket TCP proxy URL
-└─ browser disk ────── /home/user survives reloads
+
+One turn, step by step:
+
+1. You send a message. The page spawns `kelir run --json` **inside the guest**.
+2. kelir calls a model over plain HTTP. The guest's network is a JavaScript object, so the page
+   catches the request and either replays it with `fetch()` to OpenRouter or hands it to the
+   on-device model. A [Wisp](https://github.com/MercuryWorkshop/wisp-protocol) proxy
+   gives the guest the whole internet.
+3. The model asks for a tool. kelir runs it in the guest: a shell command, a file edit, a `git clone`.
+4. kelir writes every step as an NDJSON event. The page renders that stream as the chat, and the same
+   renderer replays it when you reload.
+5. The guest disk is written back to IndexedDB (or OPFS), so the next visit picks up where this one stopped.
+
+The guest runs a stock Alpine userland, with a baked image that adds `bash git curl python3` and the `kelir` binary.
+Your key lives in `localStorage` and goes to OpenRouter and nowhere else.
+
+## Run it yourself
+
+```bash
+git clone https://github.com/adhikasp/bayang && cd bayang
+npm install
+npm run image      # bake the guest image (needs Docker, run once)
+npm run build      # → dist/
+npm run serve      # http://127.0.0.1:8791
 ```
 
-## Network modes (Settings → Guest network)
+The image bake needs a static aarch64 `kelir`; see [Getting a kelir binary](#getting-a-kelir-binary).
+After that the app rebuilds in under a second (`npm run dev` for watch mode).
+
+---
+
+The rest of this file is reference: network modes, the on-device model, OAuth, hosting, tests and layout.
+
+## Network modes (Settings → Network)
 
 | Mode | What the guest can reach | How |
 |---|---|---|
 | **Direct (fetch)**, default | OpenRouter only | `src/net-fetch.mjs`: a custom unkernel `NetBackend`. The guest speaks plain HTTP to `openrouter.ai` (`KELIR_BASE_URL=http://openrouter.ai/api/v1`); the backend parses that request (POST bodies, chunked uploads), replays it with the page's `fetch()` and streams the response back (SSE works). No proxy, no third party. The kernel runs on the page's thread with an IndexedDB disk, because a worker can only build network *specs*, not objects. |
 | **Custom Wisp URL** | the whole internet | any [Wisp](https://github.com/MercuryWorkshop/wisp-protocol) server you run. |
+| **On this machine** | the whole internet | the same Wisp, run by you: `npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE` listens on `127.0.0.1:5001`. Chrome/Chromium only (Firefox and Safari block a public page from reaching loopback). |
 
 There is deliberately no preset for MercuryWorkshop's public demo Wisp server (it asks not to be used by public-facing sites). unkernel's own `wss://wisp.unkernel.dev:6680/` is origin-allowlisted (404 to anyone
 else); to use it, ask its author to allowlist your origin.
@@ -45,9 +126,9 @@ changes rarely; the app build is sub-second and runs on every edit and in watch 
 
 1. fetches the stock `alpine.erofs` of the matching unkernel release into `vendor/`;
 2. **bakes our own image** (`image/`): in Docker it unpacks the stock image, installs
-   `bash git curl` (aarch64) with apk, drops `kelir` into `/usr/local/bin`, and repacks
-   a zstd erofs labelled `kwroot` → `vendor/image.erofs` (~14 MB). Re-baked only when
-   an input changes; `FORCE=1` redoes it, `IMAGE_PACKAGES="bash git curl jq"` adds packages.
+   `bash git curl python3` (aarch64) with apk, drops `kelir` into `/usr/local/bin`, and repacks
+   a zstd erofs labelled `kwroot` → `vendor/image.erofs` (~29 MB). Re-baked only when
+   an input changes; `FORCE=1` redoes it, `IMAGE_PACKAGES="bash git curl python3 jq"` adds packages.
 
 `npm run build` (Vite, `vite.config.ts`) bundles `index.html` + `src/` into `dist/`, then
 a post-build step (scripts/vendor.mjs) copies the runtime assets the bundler must not
@@ -169,7 +250,7 @@ python3 -m http.server 8791 --directory dist     # or: npm run serve
 
 Any static server works, with two accommodations built into the page:
 
-- **No `Range` support** (python's server): the page downloads the 14 MB image once and
+- **No `Range` support** (python's server): the page downloads the 29 MB image once and
   hands the kernel a `blob:` URL. nginx/Caddy serve it lazily with Range.
 - **No COOP/COEP headers** (python, GitHub Pages): a service worker (`sw.js`) adds them and the
   page reloads once. This needs HTTPS or `localhost`; over plain `http://<lan-ip>` the kernel runs
