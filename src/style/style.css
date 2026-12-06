@@ -577,6 +577,11 @@ main {
 .msg .body table {
 	border-collapse: collapse;
 	width: 100%;
+	/* Auto layout keeps a narrow "#" column narrow and a wide
+	   "Contents" column wide; `overflow-wrap: anywhere` on the cells lets the
+	   min-content width shrink to one character, so the table fits the column
+	   instead of scrolling sideways. The wrapper keeps overflow-x for the
+	   pathological case (a cell that refuses to wrap at all). */
 	font-size: 0.9em;
 }
 .msg .body th,
@@ -1940,12 +1945,6 @@ body.view-settings .pane > footer {
 	#status {
 		margin-left: auto;
 	}
-	#settings-btn {
-		margin-left: auto;
-	}
-	#status.err + #settings-btn {
-		margin-left: 0;
-	}
 	main {
 		padding: 18px 12px 12px;
 	}
@@ -2615,11 +2614,6 @@ body.busy .box {
 .linkish:hover {
 	filter: brightness(1.1);
 }
-body.view-settings #settings-btn {
-	color: var(--accent);
-	background: var(--accent-soft);
-	border-color: var(--accent-line);
-}
 .or-actions {
 	display: flex;
 	gap: 8px;
@@ -2790,7 +2784,9 @@ body.drawer-open .drawer-scrim {
 /* Desktop: the list stays put as a sidebar in the shell (no scrim, no
    slide-over); ☰ collapses it to nothing and the pane takes the width.
    Switching or starting a chat never collapses it (app.mjs only closes the
-   drawer on narrow screens). Settings is a full page, so it hides. */
+   drawer on narrow screens), and neither does opening a destination: Settings
+   and Apps take the place of the transcript beside it, so the sidebar stays
+   the one place every feature is reached from. */
 @media (min-width: 761px) {
 	.drawer-scrim {
 		display: none;
@@ -2815,15 +2811,70 @@ body.drawer-open .drawer-scrim {
 		border-right: 0;
 		visibility: hidden;
 	}
-	body.view-settings .drawer {
-		display: none;
-	}
 }
 .drawer-head .btn {
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	gap: 8px;
+}
+/* ---------- the drawer's feature nav (rendered from the registry) ---------- */
+/* One row per destination, styled like a conversation row so the sidebar reads
+   as one list of places to go. The active one is highlighted from
+   aria-current, which app.mjs paints; nothing here knows which feature it is. */
+.nav {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.drawer-head .nav {
+	margin-top: 8px;
+}
+.nav-item {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	height: 34px;
+	padding: 0 12px;
+	border: 1px solid transparent;
+	border-radius: 9px;
+	background: transparent;
+	color: var(--dim);
+	font: 550 13.5px var(--font);
+	text-align: left;
+	cursor: pointer;
+	transition:
+		background 0.15s,
+		color 0.15s,
+		border-color 0.15s;
+}
+.nav-item .icon {
+	width: 16px;
+	height: 16px;
+	flex: 0 0 auto;
+}
+.nav-item:hover:not(:disabled) {
+	background: var(--surface-2);
+	color: var(--text);
+}
+.nav-item:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.nav-item[aria-current="page"] {
+	background: var(--accent-soft);
+	border-color: var(--accent-line);
+	color: var(--accent);
+}
+.nav-item[aria-current="page"] .icon {
+	color: var(--accent);
+}
+/* The footer sits under the scrolling list, always in reach. */
+.nav-foot {
+	flex: 0 0 auto;
+	padding-top: 8px;
+	border-top: 1px solid var(--line);
 }
 .convo-list {
 	flex: 1 1 auto;
@@ -2925,8 +2976,11 @@ body.drawer-open .drawer-scrim {
 .convo-view[hidden] {
 	display: none;
 }
-body:not(.ready) #menu-btn,
-body.view-settings #menu-btn {
+/* ☰ is how a phone reaches Settings (it lives in the drawer now), so it is
+   hidden only while the boot card is actually covering the page — not for the
+   whole pre-boot life of it, or a failed boot would leave no way back to the
+   settings that could fix it. */
+body:has(#boot:not(.done):not(.hidden)) #menu-btn {
 	display: none;
 }
 
@@ -3236,25 +3290,6 @@ body.view-apps .pane > footer {
 	animation: rise 0.22s var(--ease) both;
 }
 #apps.hidden {
-	display: none;
-}
-#apps-btn {
-	/* 36px, like the settings button beside it; the grid mark reads as
-	   "several small things", which is what the list is. */
-}
-body:not(.ready) #apps-btn {
-	display: none;
-}
-body.view-apps #apps-btn,
-body.view-apps #settings-btn {
-	color: var(--accent);
-	background: var(--accent-soft);
-	border-color: var(--accent-line);
-}
-body.view-apps #menu-btn {
-	display: none;
-}
-body.view-apps .drawer {
 	display: none;
 }
 .apps-list-pane,

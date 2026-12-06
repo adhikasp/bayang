@@ -196,13 +196,62 @@ await page.waitForFunction(() => window.__kelir.turns().length === 0, { timeout:
 await page.waitForTimeout(300);
 check("spilled final_text dedupes against its step", ((await log()).match(/BLOB-MARKER-9823/g) || []).length === 1, `n=${((await log()).match(/BLOB-MARKER-9823/g) || []).length}`);
 
-// --- Settings is a full page: sidebar hides there, returns on back ----------
+// --- Settings is a destination in the sidebar footer: the sidebar stays,
+//     highlights it, and closes back to the chat when the destination closes ---
 await page.click("#settings-btn");
 await page.waitForTimeout(400);
-check("sidebar hidden in Settings", await page.evaluate(() => getComputedStyle(document.querySelector("#drawer")).display === "none"));
+check("sidebar still there in Settings", Math.abs((await drawerW()) - 280) < 2, `w=${await drawerW()}`);
+check("Settings highlighted as the active destination", (await page.getAttribute("#settings-btn", "aria-current")) === "page");
+check("Settings reports itself expanded", (await page.getAttribute("#settings-btn", "aria-expanded")) === "true");
 await page.click("#set-back");
 await page.waitForTimeout(400);
-check("sidebar back after Settings", Math.abs((await drawerW()) - 280) < 2, `w=${await drawerW()}`);
+check("sidebar still there after Settings", Math.abs((await drawerW()) - 280) < 2, `w=${await drawerW()}`);
+check("Settings no longer highlighted", (await page.getAttribute("#settings-btn", "aria-current")) === null);
+check(
+	"Apps and Settings are both in the sidebar, not the header",
+	await page.evaluate(() => !!document.querySelector("#drawer #apps-btn") && !!document.querySelector("#drawer #settings-btn") && !document.querySelector("header #apps-btn") && !document.querySelector("header #settings-btn")),
+);
+
+// --- Apps: opening it highlights Apps and keeps the sidebar in place -------
+await page.click("#apps-btn");
+await page.waitForTimeout(500);
+check("sidebar stays in Apps", Math.abs((await drawerW()) - 280) < 2, `w=${await drawerW()}`);
+check("Apps highlighted, Settings not", await page.evaluate(() => document.querySelector("#apps-btn").getAttribute("aria-current") === "page" && !document.querySelector("#settings-btn").hasAttribute("aria-current")));
+check("opening Apps did not scroll the chats away", await page.evaluate(() => document.querySelector("#convo-list").getBoundingClientRect().height > 40));
+await page.click("#settings-btn");
+await page.waitForTimeout(500);
+check("opening Settings closed Apps (one destination at a time)", await page.evaluate(() => !document.body.classList.contains("view-apps") && document.body.classList.contains("view-settings")));
+await page.click("#set-back");
+await page.waitForTimeout(400);
+
+// --- the sidebar is rendered from the registry, not from index.html -------
+const registry = await page.evaluate(() => ({
+	buttons: [...document.querySelectorAll("#drawer .nav-item")].map((b) => ({ id: b.id, label: b.querySelector("span")?.textContent, dest: b.dataset.dest })),
+	main: [...document.querySelectorAll("#nav-main .nav-item")].map((b) => b.id),
+	foot: [...document.querySelectorAll("#nav-foot .nav-item")].map((b) => b.id),
+	serverMarkup: document.querySelector("#nav-main").innerHTML.length > 0,
+}));
+check("every nav button comes from the registry (id = data-dest = the entry id)", registry.buttons.length >= 2 && registry.buttons.every((b) => b.id === b.dest && b.label), JSON.stringify(registry.buttons));
+check("Settings is the footer group, Apps the main one", JSON.stringify(registry.foot) === JSON.stringify(["settings-btn"]) && registry.main.includes("apps-btn"), JSON.stringify(registry));
+
+// --- clicking the open destination again closes it (a toggle) --------------
+await page.click("#apps-btn");
+await page.waitForTimeout(500);
+check("Apps open after a click", await page.evaluate(() => document.body.classList.contains("view-apps")));
+await page.click("#apps-btn");
+await page.waitForTimeout(400);
+check(
+	"clicking the open destination again returns to the chat",
+	await page.evaluate(() => !document.body.classList.contains("view-apps") && !document.querySelector("#apps-btn").hasAttribute("aria-current") && document.querySelector("#apps-btn").getAttribute("aria-expanded") === "false"),
+);
+
+// --- picking a chat closes the open destination view -----------------------
+await page.click("#settings-btn");
+await page.waitForTimeout(400);
+check("settings open before picking a chat", await page.evaluate(() => document.body.classList.contains("view-settings")));
+check("found a row to pick while Settings is open", await pickByText("Task B"));
+await page.waitForTimeout(700);
+check("picking a chat closed Settings", await page.evaluate(() => !document.body.classList.contains("view-settings") && getComputedStyle(document.querySelector("#main")).display !== "none"));
 
 // --- persisted collapse survives a reload (applied before first paint) ------
 await page.click("#menu-btn");
@@ -226,6 +275,25 @@ check("phone: found B row in drawer", await pickByText("Task B"));
 await page.waitForTimeout(500);
 const mobClosed = await box("#drawer");
 check("phone: picking a chat closes the drawer", !!mobClosed && mobClosed.x + mobClosed.width <= 5, JSON.stringify(mobClosed));
+
+// --- phone: Settings is a drawer entry now, and ☰ must stay reachable there --
+await page.click("#menu-btn");
+await page.waitForTimeout(500);
+await page.click("#settings-btn");
+await page.waitForTimeout(600);
+check(
+	"phone: Settings opens over the chat, overlay closed",
+	await page.evaluate(() => document.body.classList.contains("view-settings") && !document.body.classList.contains("drawer-open")),
+);
+check("phone: ☰ is still reachable in Settings", await page.evaluate(() => getComputedStyle(document.querySelector("#menu-btn")).display !== "none"));
+const mobSettingsClosed = await box("#drawer");
+check("phone: drawer stays out of the way in Settings", !!mobSettingsClosed && mobSettingsClosed.x + mobSettingsClosed.width <= 5, JSON.stringify(mobSettingsClosed));
+await page.click("#menu-btn");
+await page.waitForTimeout(500);
+check(
+	"phone: ☰ opens the drawer on top of Settings, with Settings highlighted",
+	await page.evaluate(() => document.body.classList.contains("drawer-open") && document.querySelector("#settings-btn").getAttribute("aria-current") === "page"),
+);
 
 if (errs.length) {
 	console.log("ERRORS\n" + errs.join("\n"));

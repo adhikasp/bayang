@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright-core";
+import { clickDest } from "./nav-helpers.mjs";
 
 const URL = process.env.APP_URL || "http://127.0.0.1:8791/";
 // window.__kelir* (the test handles) ship only when ?debug is on.
@@ -164,7 +165,7 @@ check(
 );
 
 // 6. Storage panel: usage is real, persist state is honest.
-await page.click("#settings-btn");
+await clickDest(page, "settings-btn");
 await page.locator('#set-nav [data-tab="machine"]').click();
 await page.waitForSelector("#panel-machine:not(.hidden)");
 await waitUntil(page, () => / of .* used$/.test(document.querySelector("#storage-line")?.textContent || ""), "storage estimate", 15000);
@@ -220,7 +221,7 @@ await page.setInputFiles("#home-import-file", {
 await page.waitForFunction((t) => performance.timeOrigin > t, origin0, { timeout: 300000 });
 await waitUntil(page, () => document.querySelector("#status")?.className === "ok" && !!window.__kelir, "reload after import", 240000);
 check("import restores the marker", (await guest(page, "cat /home/user/export-marker.txt")) === "EXPORT-MARKER");
-await page.click("#settings-btn");
+await clickDest(page, "settings-btn");
 await page.locator('#set-nav [data-tab="machine"]').click();
 await page.waitForSelector("#panel-machine:not(.hidden)");
 await page.click("#set-cancel");

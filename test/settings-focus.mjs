@@ -1,12 +1,13 @@
 import { chromium } from "playwright-core";
 import { newSeededContext } from "./seed.mjs";
+import { clickDest } from "./nav-helpers.mjs";
 process.env.NET = "fetch";
 const b = await chromium.launch({ executablePath: chromium.executablePath(), headless: true, args: ["--no-sandbox"] });
 const c = await newSeededContext(b, { viewport: { width: 1280, height: 800 } });
 const p = await c.newPage();
 await p.goto(process.env.APP_URL || "http://127.0.0.1:8791/");
 await p.waitForFunction(() => document.querySelector("#status")?.className === "ok", { timeout: 120000 });
-await p.click("#settings-btn");
+await clickDest(p, "settings-btn");
 await p.waitForTimeout(500);
 const a = await p.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
 console.log(a === "set-key" ? "FAIL key focused" : "PASS active=" + a);
