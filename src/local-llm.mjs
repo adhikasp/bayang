@@ -57,7 +57,9 @@ export async function isCached() {
 
 /** Drop the cached weights and the loaded engine. */
 export async function removeCached() {
-	try { await wllama?.exit?.(); } catch {}
+	try {
+		await wllama?.exit?.();
+	} catch {}
 	wllama = null;
 	loading = null;
 	const m = await cachedModel();
@@ -105,7 +107,10 @@ export function ensureLoaded(onProgress = () => {}) {
 		});
 		wllama = w;
 		return w;
-	})().catch((e) => { loading = null; throw e; });
+	})().catch((e) => {
+		loading = null;
+		throw e;
+	});
 	return loading;
 }
 
@@ -136,7 +141,9 @@ function cleanMessages(messages) {
 // Response object exists.
 function acquire() {
 	let release;
-	const next = new Promise((r) => { release = r; });
+	const next = new Promise((r) => {
+		release = r;
+	});
 	const prev = queue;
 	queue = prev.then(() => next);
 	return prev.then(() => release);
@@ -156,10 +163,18 @@ async function chat(body, signal) {
 	const release = await acquire();
 	console.info("[local-llm] start " + JSON.stringify(entry));
 	let released = false;
-	const done = () => { if (!released) { released = true; release(); } };
+	const done = () => {
+		if (!released) {
+			released = true;
+			release();
+		}
+	};
 	const ac = new AbortController();
 	const onAbort = () => ac.abort();
-	if (signal) { if (signal.aborted) ac.abort(); else signal.addEventListener("abort", onAbort, { once: true }); }
+	if (signal) {
+		if (signal.aborted) ac.abort();
+		else signal.addEventListener("abort", onAbort, { once: true });
+	}
 	try {
 		const w = await ensureLoaded();
 		const stream = body.stream !== false;
@@ -170,7 +185,10 @@ async function chat(body, signal) {
 			abortSignal: ac.signal,
 		};
 		for (const k of ["temperature", "top_p", "top_k", "min_p", "penalty_repeat", "tools", "tool_choice", "seed"]) if (body[k] != null) params[k] = body[k];
-		if (!params.tools?.length) { delete params.tools; delete params.tool_choice; }
+		if (!params.tools?.length) {
+			delete params.tools;
+			delete params.tool_choice;
+		}
 		// 2-bit weights loop or drift without a little pressure; kelir's turns re-send the
 		// same transcript, so a small repeat penalty costs nothing on well-behaved outputs.
 		params.penalty_repeat ??= 1.08;
@@ -196,8 +214,12 @@ async function chat(body, signal) {
 				// (it retransmits the unacked request and gives up), and a 2-bit model
 				// prefilling a 3k-token prompt is silent that long. A comment line is a
 				// whole SSE block with no data, so the client skips it and the socket stays warm.
-				let beat = setInterval(() => {
-					try { ctl.enqueue(enc.encode(": keepalive\n\n")); } catch { clearInterval(beat); }
+				const beat = setInterval(() => {
+					try {
+						ctl.enqueue(enc.encode(": keepalive\n\n"));
+					} catch {
+						clearInterval(beat);
+					}
 				}, 5000);
 				try {
 					for await (const chunk of it) {
@@ -210,14 +232,18 @@ async function chat(body, signal) {
 					if (!ac.signal.aborted) ctl.enqueue(enc.encode(`data: ${JSON.stringify({ error: { message: String(e?.message || e) } })}\n\n`));
 				} finally {
 					clearInterval(beat);
-					try { ctl.close(); } catch {}
+					try {
+						ctl.close();
+					} catch {}
 					entry.total = Math.round(performance.now() - t0);
 					entry.aborted = ac.signal.aborted;
 					note(entry);
 					done();
 				}
 			},
-			cancel() { ac.abort(); },
+			cancel() {
+				ac.abort();
+			},
 		});
 		return new Response(out, { status: 200, headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
 	} catch (e) {
@@ -243,7 +269,16 @@ export function createLocalFetch(inner) {
 		if (method === "GET" && /\/models$/.test(path)) {
 			return json(200, {
 				object: "list",
-				data: [{ id: LOCAL_MODEL.id, object: "model", name: LOCAL_MODEL.name, context_length: LOCAL_MODEL.ctx, supported_parameters: ["tools", "temperature", "max_tokens"], architecture: { input_modalities: ["text"], output_modalities: ["text"] } }],
+				data: [
+					{
+						id: LOCAL_MODEL.id,
+						object: "model",
+						name: LOCAL_MODEL.name,
+						context_length: LOCAL_MODEL.ctx,
+						supported_parameters: ["tools", "temperature", "max_tokens"],
+						architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+					},
+				],
 			});
 		}
 		if (method === "POST" && /\/chat\/completions$/.test(path)) {

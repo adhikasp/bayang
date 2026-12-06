@@ -18,9 +18,14 @@ const b64url = (buf) => Buffer.from(buf).toString("base64").replace(/\+/g, "-").
 const sha = (s) => b64url(crypto.createHash("sha256").update(s).digest());
 
 const TYPES = {
-	".html": "text/html; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-	".css": "text/css; charset=utf-8", ".wasm": "application/wasm", ".json": "application/json",
-	".erofs": "application/octet-stream", ".svg": "image/svg+xml",
+	".html": "text/html; charset=utf-8",
+	".mjs": "text/javascript; charset=utf-8",
+	".js": "text/javascript; charset=utf-8",
+	".css": "text/css; charset=utf-8",
+	".wasm": "application/wasm",
+	".json": "application/json",
+	".erofs": "application/octet-stream",
+	".svg": "image/svg+xml",
 };
 
 export function startMock({ port = 0 } = {}) {
@@ -31,9 +36,9 @@ export function startMock({ port = 0 } = {}) {
 		//  mismatch redirect back with somebody else's state
 		//  hold     do not redirect (it shows the code, like headless mode)
 		mode: "approve",
-		auths: [],      // every /auth?… query string received
-		exchanges: [],  // every POST body received
-		keys: [],       // every Authorization header seen on /api/v1/key
+		auths: [], // every /auth?… query string received
+		exchanges: [], // every POST body received
+		keys: [], // every Authorization header seen on /api/v1/key
 		codes: new Map(), // code -> { challenge, mode }
 		issued: 0,
 		denyExchange: null, // { status, message } to answer the next exchange with
@@ -69,7 +74,9 @@ export function startMock({ port = 0 } = {}) {
 		let raw = "";
 		for await (const c of req) raw += c;
 		let body = {};
-		try { body = JSON.parse(raw); } catch {}
+		try {
+			body = JSON.parse(raw);
+		} catch {}
 		st.exchanges.push(body);
 		const origin = req.headers.origin || "";
 		const cors = { "access-control-allow-origin": origin || "*" };
@@ -94,13 +101,23 @@ export function startMock({ port = 0 } = {}) {
 	function keyRoute(req, res) {
 		st.keys.push(req.headers.authorization || "");
 		const ok = /^Bearer sk-or-v1-test-/.test(req.headers.authorization || "");
-		return json(res, ok ? 200 : 401, ok ? {
-			data: {
-				label: "bayang", limit: 0.01, limit_remaining: 0.01, limit_reset: null,
-				expires_at: "2026-12-12T00:00:00Z", is_free_tier: true,
-				free_model_daily_requests: { limit: 50, remaining: 50, used: 0 },
-			},
-		} : { error: { message: "Missing Authentication header", code: 401 } });
+		return json(
+			res,
+			ok ? 200 : 401,
+			ok
+				? {
+						data: {
+							label: "bayang",
+							limit: 0.01,
+							limit_remaining: 0.01,
+							limit_reset: null,
+							expires_at: "2026-12-12T00:00:00Z",
+							is_free_tier: true,
+							free_model_daily_requests: { limit: 50, remaining: 50, used: 0 },
+						},
+					}
+				: { error: { message: "Missing Authentication header", code: 401 } },
+		);
 	}
 
 	function staticRoute(req, res, url) {

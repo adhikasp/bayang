@@ -4,9 +4,16 @@ import fs from "node:fs";
 import { chromium } from "playwright-core";
 
 const URL = process.env.APP_URL || "http://127.0.0.1:8791/";
+// window.__kelir* (the test handles) ship only when ?debug is on.
+const debugUrl = (u) => (u.includes("?") ? u + "&debug" : u + "?debug");
+
 const EXE = process.env.CHROME_PATH || chromium.executablePath();
 let key = process.env.OPENROUTER_API_KEY || "";
-if (!key) { try { key = /^OPENROUTER_API_KEY=(.*)$/m.exec(fs.readFileSync(".env", "utf8"))?.[1]?.replace(/^"|"$/g, "") || ""; } catch {} }
+if (!key) {
+	try {
+		key = /^OPENROUTER_API_KEY=(.*)$/m.exec(fs.readFileSync(".env", "utf8"))?.[1]?.replace(/^"|"$/g, "") || "";
+	} catch {}
+}
 if (!key) throw new Error("no OPENROUTER_API_KEY");
 const SHOTS = process.env.SHOTS || "test/shots";
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -14,13 +21,17 @@ fs.mkdirSync(SHOTS, { recursive: true });
 const browser = await chromium.launch({ executablePath: EXE, headless: true, args: ["--no-sandbox"] });
 const ctx = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true });
 await ctx.addInitScript((k) => {
-	if (!localStorage.getItem("bayang.settings")) localStorage.setItem("bayang.settings", JSON.stringify({ key: k, net: "fetch", wisp: "", model: "stealth/tinsel-alpha" }));
+	if (!localStorage.getItem("bayang.settings"))
+		localStorage.setItem("bayang.settings", JSON.stringify({ key: k, net: "fetch", wisp: "", model: "stealth/tinsel-alpha" }));
 }, key);
 const page = await ctx.newPage();
 const errs = [];
 page.on("pageerror", (e) => errs.push("pageerror: " + e.message));
 let fails = 0;
-const check = (name, ok, info = "") => { console.log(ok ? "PASS" : "FAIL", name, info); if (!ok) fails++; };
+const check = (name, ok, info = "") => {
+	console.log(ok ? "PASS" : "FAIL", name, info);
+	if (!ok) fails++;
+};
 const ready = () => page.waitForFunction(() => ["ok", "err"].includes(document.querySelector("#status")?.className) && window.__kelir, { timeout: 240000 });
 const turn = async (text) => {
 	await page.fill("#prompt", text);
@@ -30,7 +41,7 @@ const turn = async (text) => {
 };
 const log = () => page.innerText("#log");
 
-await page.goto(URL, { waitUntil: "domcontentloaded" });
+await page.goto(debugUrl(URL), { waitUntil: "domcontentloaded" });
 await ready();
 await turn("Reply with exactly the word ALPHA and nothing else. Do not use tools.");
 check("A answered", /ALPHA/i.test(await log()));
@@ -71,6 +82,9 @@ await page.locator(".convo-del").nth(1).click();
 await page.waitForTimeout(1500);
 const st2 = await page.evaluate(() => JSON.parse(localStorage.getItem("bayang.convos.default")));
 check("B deleted", st2.list.length === 1);
-if (errs.length) { console.log("ERRORS\n" + errs.join("\n")); fails++; }
+if (errs.length) {
+	console.log("ERRORS\n" + errs.join("\n"));
+	fails++;
+}
 await browser.close();
 process.exit(fails ? 1 : 0);

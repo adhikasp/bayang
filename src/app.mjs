@@ -6,7 +6,7 @@
 // OpenRouter key (or the choice of the on-device model) and the network choice
 // live in the browser (settings dialog).
 import { loadVm } from "./kernel/vm.ts";
-import { esc, renderMarkdown } from "./chat/markdown.ts";
+import { esc, renderMarkdown, upgradeCode } from "./chat/markdown.ts";
 import { initialState, parseLine, reduce, splitLines } from "./chat/events.ts";
 import { icon } from "./ui/icon.ts";
 
@@ -73,18 +73,30 @@ const sourceOf = () => settingsEl.querySelector('input[name="src"]:checked')?.va
 // sees no picker. New machines get the disk kwdata-<machineId>.
 const MACHINES_KEY = "bayang.machines";
 const ACTIVE_MACHINE_KEY = "bayang.activeMachine";
-const MEM_MIN = 512, MEM_MAX = 3072, MEM_STEP = 256;
-const clampMem = (v) => { const n = Math.round((Number(v) || 2048) / MEM_STEP) * MEM_STEP; return Math.min(MEM_MAX, Math.max(MEM_MIN, n)); };
+const MEM_MIN = 512,
+	MEM_MAX = 3072,
+	MEM_STEP = 256;
+const clampMem = (v) => {
+	const n = Math.round((Number(v) || 2048) / MEM_STEP) * MEM_STEP;
+	return Math.min(MEM_MAX, Math.max(MEM_MIN, n));
+};
 const clampCpus = (v) => Math.min(4, Math.max(1, Math.round(Number(v) || 1)));
 
 function storedSettingsRaw() {
-	try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") || {}; } catch { return {}; }
+	try {
+		return JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") || {};
+	} catch {
+		return {};
+	}
 }
 function sanitizeMachine(m) {
 	const o = m || {};
 	return {
 		id: String(o.id || "default"),
-		name: String(o.name || "Machine").trim().slice(0, 40) || "Machine",
+		name:
+			String(o.name || "Machine")
+				.trim()
+				.slice(0, 40) || "Machine",
 		memMiB: clampMem(o.memMiB),
 		cpus: clampCpus(o.cpus),
 		provider: ["openrouter", "opencode-go", "local"].includes(o.provider) ? o.provider : "openrouter",
@@ -119,21 +131,39 @@ function migrateLegacyConvos() {
 }
 function loadMachines() {
 	let list = null;
-	try { const p = JSON.parse(localStorage.getItem(MACHINES_KEY) || "null"); if (Array.isArray(p)) list = p; } catch {}
+	try {
+		const p = JSON.parse(localStorage.getItem(MACHINES_KEY) || "null");
+		if (Array.isArray(p)) list = p;
+	} catch {}
 	if (list && list.length) {
 		const seen = new Set();
-		machines = list.map((m) => sanitizeMachine(m)).filter((m) => { if (seen.has(m.id)) return false; seen.add(m.id); return true; });
+		machines = list
+			.map((m) => sanitizeMachine(m))
+			.filter((m) => {
+				if (seen.has(m.id)) return false;
+				seen.add(m.id);
+				return true;
+			});
 		if (!machines.length) list = null;
 	}
 	if (!list || !machines.length) {
 		// First run of the multi-machine page: adopt the single legacy machine.
 		const s = storedSettingsRaw();
 		const provider = s.provider === "local" ? "local" : s.provider === "opencode-go" && s.net === "custom" ? "opencode-go" : "openrouter";
-		machines = [sanitizeMachine({
-			id: "default", name: "Default", memMiB: 2048, cpus: 1, provider,
-			model: s.model || "", net: provider !== "local" && s.net === "custom" ? "custom" : "fetch",
-			wisp: s.wisp || "", createdAt: Date.now(), lastUsed: Date.now(),
-		})];
+		machines = [
+			sanitizeMachine({
+				id: "default",
+				name: "Default",
+				memMiB: 2048,
+				cpus: 1,
+				provider,
+				model: s.model || "",
+				net: provider !== "local" && s.net === "custom" ? "custom" : "fetch",
+				wisp: s.wisp || "",
+				createdAt: Date.now(),
+				lastUsed: Date.now(),
+			}),
+		];
 		activeMachineId = "default";
 		// Only credentials stay in bayang.settings from now on.
 		const creds = {};
@@ -171,7 +201,8 @@ function clampNotes(m) {
 	if (!m) return "";
 	const notes = [];
 	if (m.provider === "local") notes.push(`The on-device provider caps guest RAM at ${GUEST_MIB_LOCAL} MiB (set ${m.memMiB} MiB).`);
-	if (m.cpus > 1 && effectiveCpus(m) === 1) notes.push(`CPUs are clamped to 1 in Direct mode: extra CPUs need Custom Wisp (worker mode + cross-origin isolation).`);
+	if (m.cpus > 1 && effectiveCpus(m) === 1)
+		notes.push(`CPUs are clamped to 1 in Direct mode: extra CPUs need Custom Wisp (worker mode + cross-origin isolation).`);
 	return notes.join(" ");
 }
 // One tab per machine: a Web Lock held for this tab's lifetime is the
@@ -181,8 +212,15 @@ const lockKeyFor = (id) => `bayang.lock.${id}`;
 let heldLockFor = null;
 let lockRelease = null;
 let heartbeatTimer = null;
-const machineInUse = (id) => { const t = Number(localStorage.getItem(lockKeyFor(id)) || 0); return !!t && Date.now() - t < 60000; };
-function beat(id) { try { localStorage.setItem(lockKeyFor(id), String(Date.now())); } catch {} }
+const machineInUse = (id) => {
+	const t = Number(localStorage.getItem(lockKeyFor(id)) || 0);
+	return !!t && Date.now() - t < 60000;
+};
+function beat(id) {
+	try {
+		localStorage.setItem(lockKeyFor(id), String(Date.now()));
+	} catch {}
+}
 function startHeartbeat(id) {
 	stopHeartbeat(false);
 	heldLockFor = id;
@@ -190,22 +228,46 @@ function startHeartbeat(id) {
 	heartbeatTimer = setInterval(() => beat(id), 15000);
 }
 function stopHeartbeat(clear = true) {
-	if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
-	if (clear && heldLockFor) { try { localStorage.removeItem(lockKeyFor(heldLockFor)); } catch {} heldLockFor = null; }
+	if (heartbeatTimer) {
+		clearInterval(heartbeatTimer);
+		heartbeatTimer = null;
+	}
+	if (clear && heldLockFor) {
+		try {
+			localStorage.removeItem(lockKeyFor(heldLockFor));
+		} catch {}
+		heldLockFor = null;
+	}
 }
-window.addEventListener("pagehide", () => { if (heldLockFor) { try { localStorage.removeItem(lockKeyFor(heldLockFor)); } catch {} } });
+window.addEventListener("pagehide", () => {
+	if (heldLockFor) {
+		try {
+			localStorage.removeItem(lockKeyFor(heldLockFor));
+		} catch {}
+	}
+});
 function acquireMachineLock(id) {
 	if (heldLockFor === id) return Promise.resolve(true);
 	if (!navigator.locks) return Promise.resolve(true); // heartbeat is the fallback signal
 	return new Promise((resolve) => {
 		let settled = false;
-		const held = new Promise((res) => { lockRelease = res; });
-		const done = (ok) => { if (!settled) { settled = true; if (ok) heldLockFor = id; resolve(ok); } };
-		navigator.locks.request(`bayang-machine-${id}`, { mode: "exclusive", ifAvailable: true }, async (lock) => {
-			if (!lock) return done(false);
-			done(true);
-			await held; // released when this tab closes or reloads
-		}).catch(() => done(!machineInUse(id)));
+		const held = new Promise((res) => {
+			lockRelease = res;
+		});
+		const done = (ok) => {
+			if (!settled) {
+				settled = true;
+				if (ok) heldLockFor = id;
+				resolve(ok);
+			}
+		};
+		navigator.locks
+			.request(`bayang-machine-${id}`, { mode: "exclusive", ifAvailable: true }, async (lock) => {
+				if (!lock) return done(false);
+				done(true);
+				await held; // released when this tab closes or reloads
+			})
+			.catch(() => done(!machineInUse(id)));
 	});
 }
 async function removeMachineDisks(m) {
@@ -215,8 +277,11 @@ async function removeMachineDisks(m) {
 	const primary = m.net === "custom" && m.provider !== "local" ? "opfs" : "idb";
 	let ok = true;
 	for (const backend of ["idb", "opfs"]) {
-		try { await resetDataDisk({ name: diskNameFor(m), backend }); }
-		catch { if (backend === primary) ok = false; }
+		try {
+			await resetDataDisk({ name: diskNameFor(m), backend });
+		} catch {
+			if (backend === primary) ok = false;
+		}
 	}
 	return ok;
 }
@@ -234,7 +299,10 @@ function wispHost(url) {
 		return null;
 	}
 }
-const isLocalWisp = (url) => { const h = wispHost(url); return !!h && LOOPBACK.test(h.host); };
+const isLocalWisp = (url) => {
+	const h = wispHost(url);
+	return !!h && LOOPBACK.test(h.host);
+};
 const LOCAL_WISP = "ws://127.0.0.1:5001";
 const WISP_CMD = "npx -y @mercuryworkshop/wisp-js@0.5.4 -L NONE";
 
@@ -320,7 +388,9 @@ async function connectStart({ headless = false } = {}) {
 	q.set("callback_url", location.origin + location.pathname);
 	q.set("state", state);
 	// Let the guest's page cache reach the data disk before this tab navigates.
-	try { await kernel?.sync?.({ timeout: 5000 }); } catch {}
+	try {
+		await kernel?.sync?.({ timeout: 5000 });
+	} catch {}
 	location.assign(OR.auth + "?" + q);
 }
 
@@ -378,7 +448,11 @@ async function describeKey(key) {
 
 function showOrStatus(text, cls = "") {
 	const el = $("or-status");
-	if (!text) { el.classList.add("hidden"); el.textContent = ""; return; }
+	if (!text) {
+		el.classList.add("hidden");
+		el.textContent = "";
+		return;
+	}
 	el.textContent = text;
 	el.className = "or-status" + (cls ? " " + cls : "");
 }
@@ -457,7 +531,11 @@ let goForm = { auth: null }; // the form's view of the credential
 
 function goStatus(text, cls = "") {
 	const el = $("go-status");
-	if (!text) { el.classList.add("hidden"); el.textContent = ""; return; }
+	if (!text) {
+		el.classList.add("hidden");
+		el.textContent = "";
+		return;
+	}
 	el.textContent = text;
 	el.className = "or-status" + (cls ? " " + cls : "");
 }
@@ -465,7 +543,12 @@ function paintGo() {
 	const has = !!goForm.auth;
 	$("go-connected").classList.toggle("hidden", !has);
 	$("go-setup").classList.toggle("hidden", has);
-	if (has) goStatus(`Signed in with OpenCode${goForm.auth.orgName ? ` · ${goForm.auth.orgName}` : ""} · renews itself` + (goForm.auth.expires ? ` · current token until ${new Date(goForm.auth.expires).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""), "ok");
+	if (has)
+		goStatus(
+			`Signed in with OpenCode${goForm.auth.orgName ? ` · ${goForm.auth.orgName}` : ""} · renews itself` +
+				(goForm.auth.expires ? ` · current token until ${new Date(goForm.auth.expires).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""),
+			"ok",
+		);
 	else goStatus("");
 }
 $("go-disconnect").addEventListener("click", () => {
@@ -477,26 +560,26 @@ $("go-disconnect").addEventListener("click", () => {
 /** One form POST, run as curl in the guest. Returns { status, json }. */
 async function goPost(url, fields) {
 	const body = new URLSearchParams({ ...fields, client_id: GOA.client }).toString();
-	const r = await sh(
-		`curl -sS -m 40 -X POST "$GO_URL" -H 'content-type: application/x-www-form-urlencoded' --data "$GO_BODY" -w '\n@@%{http_code}'`,
-		{ env: { GO_URL: url, GO_BODY: body } },
-	);
+	const r = await sh(`curl -sS -m 40 -X POST "$GO_URL" -H 'content-type: application/x-www-form-urlencoded' --data "$GO_BODY" -w '\n@@%{http_code}'`, {
+		env: { GO_URL: url, GO_BODY: body },
+	});
 	const m = /^([\s\S]*?)\n@@(\d+)/.exec(r.out);
 	if (!m) throw new Error("Could not reach opencode.ai from the guest: " + r.out.slice(0, 160));
 	let json = {};
-	try { json = JSON.parse(m[1]); } catch {}
+	try {
+		json = JSON.parse(m[1]);
+	} catch {}
 	return { status: Number(m[2]), json };
 }
 /** One authenticated GET, run as curl in the guest (the console answers no CORS). */
 async function goGet(url, token) {
-	const r = await sh(
-		`curl -sS -m 40 "$GO_URL" -H "authorization: Bearer $GO_TOKEN" -w '\n@@%{http_code}'`,
-		{ env: { GO_URL: url, GO_TOKEN: token } },
-	);
+	const r = await sh(`curl -sS -m 40 "$GO_URL" -H "authorization: Bearer $GO_TOKEN" -w '\n@@%{http_code}'`, { env: { GO_URL: url, GO_TOKEN: token } });
 	const m = /^([\s\S]*?)\n@@(\d+)/.exec(r.out);
 	if (!m) throw new Error("Could not reach opencode.ai from the guest: " + r.out.slice(0, 160));
 	let json = {};
-	try { json = JSON.parse(m[1]); } catch {}
+	try {
+		json = JSON.parse(m[1]);
+	} catch {}
 	return { status: Number(m[2]), json };
 }
 /**
@@ -534,7 +617,8 @@ async function goSignIn() {
 	// `supports_org_scope` is what opencode itself sends: the approval then picks a workspace and
 	// the token carries `org_id`, which is what Go inference needs to route the request.
 	const d = await goPost(GOA.code, { supports_org_scope: "true" });
-	if (d.status !== 200 || !d.json.device_code) throw new Error("OpenCode did not give a sign-in code: " + (d.json.error_description || d.json.error || `HTTP ${d.status}`));
+	if (d.status !== 200 || !d.json.device_code)
+		throw new Error("OpenCode did not give a sign-in code: " + (d.json.error_description || d.json.error || `HTTP ${d.status}`));
 	const dc = d.json;
 	const panel = $("go-device");
 	$("go-code").textContent = dc.user_code;
@@ -544,7 +628,9 @@ async function goSignIn() {
 	bootEl.classList.add("device");
 	setStatus("approve sign-in", "", "approve");
 	let cancelled = false;
-	const cancel = () => { cancelled = true; };
+	const cancel = () => {
+		cancelled = true;
+	};
 	$("go-cancel").addEventListener("click", cancel, { once: true });
 	const deadline = Date.now() + (Number(dc.expires_in) || 600) * 1000;
 	let interval = Math.max(2, Number(dc.interval) || 5);
@@ -556,7 +642,10 @@ async function goSignIn() {
 			if (t.status === 200 && t.json.access_token) return goWorkspace(goTokens(t.json, { orgID: t.json.org_id }));
 			const err = t.json.error;
 			if (err === "authorization_pending") continue;
-			if (err === "slow_down") { interval += 5; continue; }
+			if (err === "slow_down") {
+				interval += 5;
+				continue;
+			}
 			if (err === "access_denied") throw new Error("The sign-in was denied on opencode.ai.");
 			if (err === "expired_token") break;
 			throw new Error("OpenCode refused the sign-in: " + (t.json.error_description || err || `HTTP ${t.status}`));
@@ -611,7 +700,7 @@ async function goCurrentKey() {
 // copied into a machine record; provider/model/network (and machine size)
 // go to the active machine's record.
 function saveSettings(patch = {}) {
-	const has = (k) => Object.prototype.hasOwnProperty.call(patch, k);
+	const has = (k) => Object.hasOwn(patch, k);
 	if (has("key") || has("goAuth")) {
 		const cur = storedSettingsRaw();
 		const next = {};
@@ -641,7 +730,9 @@ function paintWispHelp() {
 }
 async function paintLocalState() {
 	let cached = false;
-	try { cached = await (await loadLocalLlm()).isCached(); } catch {}
+	try {
+		cached = await (await loadLocalLlm()).isCached();
+	} catch {}
 	const size = "750 MB";
 	$("local-state").textContent = cached ? `Downloaded (${size}), kept in this browser` : `Not downloaded yet (${size})`;
 	$("local-tag").textContent = cached ? "ready" : "download";
@@ -657,7 +748,10 @@ function paintKey(replacing = false) {
 	$("or-keep").classList.toggle("hidden", !(has && replacing));
 	if (!has) showOrStatus("");
 }
-$("or-replace").addEventListener("click", () => { showOrStatus(""); paintKey(true); });
+$("or-replace").addEventListener("click", () => {
+	showOrStatus("");
+	paintKey(true);
+});
 $("or-keep").addEventListener("click", () => {
 	paintKey(false);
 	describeKey($("set-key").value.trim()).then((k) => showOrStatus(k.text, k.cls));
@@ -680,7 +774,10 @@ function paintNetLock() {
 	$("go-ready").classList.toggle("hidden", !wisp);
 	settingsEl.querySelector('input[name="net"][value="fetch"]').disabled = go;
 }
-$("go-to-net").addEventListener("click", (e) => { e.preventDefault(); showTab("network"); });
+$("go-to-net").addEventListener("click", (e) => {
+	e.preventDefault();
+	showTab("network");
+});
 function paintSource() {
 	const local = sourceOf() === "local";
 	const go = sourceOf() === "opencode-go";
@@ -694,7 +791,11 @@ function paintSource() {
 }
 for (const r of settingsEl.querySelectorAll('input[name="src"]')) r.addEventListener("change", paintSource);
 $("local-remove").addEventListener("click", async () => {
-	try { await (await loadLocalLlm()).removeCached(); } catch (e) { toast("Could not remove: " + (e.message || e)); }
+	try {
+		await (await loadLocalLlm()).removeCached();
+	} catch (e) {
+		toast("Could not remove: " + (e.message || e));
+	}
 	paintLocalState();
 });
 // Settings is a page of its own (not a modal): it takes the place of the
@@ -743,7 +844,11 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	$("set-nav").classList.toggle("hidden", required || localNetwork);
 	showTab(localNetwork ? "network" : "model");
 	$("dlg-title").textContent = localNetwork ? "One more click" : required ? "Welcome to kelir" : "Settings";
-	$("dlg-sub").textContent = localNetwork ? "Allow this page to reach the Wisp on your machine" : required ? "Choose how your agent thinks" : "Stored in this browser only";
+	$("dlg-sub").textContent = localNetwork
+		? "Allow this page to reach the Wisp on your machine"
+		: required
+			? "Choose how your agent thinks"
+			: "Stored in this browser only";
 	$("set-save").textContent = localNetwork ? "Allow &amp; start" : required ? "Start" : "Save & restart";
 	settingsEl.dataset.required = required ? "1" : "";
 	settingsEl.dataset.localNetwork = localNetwork ? "1" : "";
@@ -756,7 +861,11 @@ function openSettings({ required = false, localNetwork = false } = {}) {
 	if (localNetwork) setTimeout(() => $("set-save")?.focus(), 30);
 }
 for (const r of settingsEl.querySelectorAll('input[name="net"]')) {
-	r.addEventListener("change", () => { $("set-wisp").disabled = r.value !== "custom" || !r.checked; paintWispHelp(); paintNetLock(); });
+	r.addEventListener("change", () => {
+		$("set-wisp").disabled = r.value !== "custom" || !r.checked;
+		paintWispHelp();
+		paintNetLock();
+	});
 }
 $("set-wisp").addEventListener("input", paintWispHelp);
 $("wisp-local").addEventListener("click", () => {
@@ -789,11 +898,14 @@ $("settings-form").addEventListener("submit", (e) => {
 	const key = $("set-key").value.trim();
 	const net = provider === "local" ? "fetch" : provider === "opencode-go" ? "custom" : settingsEl.querySelector('input[name="net"]:checked')?.value || "fetch";
 	const wisp = $("set-wisp").value.trim();
-	const problem = provider === "openrouter" && !key ? "An OpenRouter API key is required."
-		: net === "custom" && !/^wss?:\/\//i.test(wisp) ? "The Wisp URL must start with wss:// (or ws://)."
-		: (net === "custom" && location.protocol === "https:" && /^ws:\/\//i.test(wisp) && !isLocalWisp(wisp))
-			? "An https page can use a plain ws:// server only on this machine (127.0.0.1 or localhost); any other host needs wss://."
-		: "";
+	const problem =
+		provider === "openrouter" && !key
+			? "An OpenRouter API key is required."
+			: net === "custom" && !/^wss?:\/\//i.test(wisp)
+				? "The Wisp URL must start with wss:// (or ws://)."
+				: net === "custom" && location.protocol === "https:" && /^ws:\/\//i.test(wisp) && !isLocalWisp(wisp)
+					? "An https page can use a plain ws:// server only on this machine (127.0.0.1 or localhost); any other host needs wss://."
+					: "";
 	if (problem) {
 		document.querySelector("#settings .err")?.remove();
 		const p = document.createElement("p");
@@ -829,7 +941,8 @@ const pickerEl = $("picker");
 const pickerListEl = $("picker-list");
 const pickerMsgEl = $("picker-msg");
 function machineMeta(m) {
-	const mem = effectiveMemMiB(m), cpus = effectiveCpus(m);
+	const mem = effectiveMemMiB(m),
+		cpus = effectiveCpus(m);
 	const memTxt = mem === m.memMiB ? `${mem} MiB RAM` : `${mem} MiB RAM (set ${m.memMiB})`;
 	const cpuTxt = cpus === m.cpus ? `${cpus} CPU${cpus === 1 ? "" : "s"}` : `${cpus} CPU (set ${m.cpus})`;
 	return `${memTxt} · ${cpuTxt} · ${providerLabel(m.provider)} · ${netLabel(m)}`;
@@ -846,8 +959,18 @@ function machineRow(m, { picker = false } = {}) {
 	const title = document.createElement("b");
 	title.textContent = m.name;
 	const badges = document.createElement("span");
-	if (m.id === activeMachineId) { const b = document.createElement("span"); b.className = "badge"; b.textContent = booted ? "current" : "last used"; badges.appendChild(b); }
-	if (machineInUse(m.id) && m.id !== heldLockFor) { const b = document.createElement("span"); b.className = "badge warn"; b.textContent = "in use in another tab"; badges.appendChild(b); }
+	if (m.id === activeMachineId) {
+		const b = document.createElement("span");
+		b.className = "badge";
+		b.textContent = booted ? "current" : "last used";
+		badges.appendChild(b);
+	}
+	if (machineInUse(m.id) && m.id !== heldLockFor) {
+		const b = document.createElement("span");
+		b.className = "badge warn";
+		b.textContent = "in use in another tab";
+		badges.appendChild(b);
+	}
 	title.appendChild(badges);
 	const meta = document.createElement("small");
 	meta.textContent = machineMeta(m);
@@ -863,7 +986,12 @@ function machineRow(m, { picker = false } = {}) {
 	btns.className = "machine-row-btns";
 	const mk = (action, text, cls = "", disabled = false) => {
 		const b = document.createElement("button");
-		b.type = "button"; b.className = "btn small " + cls; b.dataset.action = action; b.dataset.id = m.id; b.textContent = text; b.disabled = disabled;
+		b.type = "button";
+		b.className = "btn small " + cls;
+		b.dataset.action = action;
+		b.dataset.id = m.id;
+		b.textContent = text;
+		b.disabled = disabled;
 		return b;
 	};
 	if (picker) {
@@ -887,7 +1015,8 @@ function paintMachines() {
 	if (!list) return;
 	list.replaceChildren(...machines.map((m) => machineRow(m)));
 	const act = activeMachine();
-	$("machine-note").textContent = clampNotes(act) || "RAM and CPU changes apply on the next restart. In Direct mode the guest always gets 1 CPU; extra CPUs need Custom Wisp.";
+	$("machine-note").textContent =
+		clampNotes(act) || "RAM and CPU changes apply on the next restart. In Direct mode the guest always gets 1 CPU; extra CPUs need Custom Wisp.";
 	// A new machine copies the current machine's provider/model/network.
 	const base = act || {};
 	$("machine-form-note").textContent = base.provider
@@ -918,31 +1047,54 @@ function shouldShowPicker() {
 async function switchMachine(id) {
 	const m = machineById(id);
 	if (!m) return;
-	if (busy) { toast("Wait for the current turn to finish"); return; }
-	if (id === activeMachineId && booted) { hidePicker(); closeSettings(); return; }
-	try { await kernel?.sync?.({ timeout: 15000 }); } catch {}
-	try { await kernel?.stop?.(); } catch {}
+	if (busy) {
+		toast("Wait for the current turn to finish");
+		return;
+	}
+	if (id === activeMachineId && booted) {
+		hidePicker();
+		closeSettings();
+		return;
+	}
+	try {
+		await kernel?.sync?.({ timeout: 15000 });
+	} catch {}
+	try {
+		await kernel?.stop?.();
+	} catch {}
 	stopHeartbeat(true);
 	activeMachineId = id;
-	try { sessionStorage.setItem("bayang.bootMachine", id); } catch {}
+	try {
+		sessionStorage.setItem("bayang.bootMachine", id);
+	} catch {}
 	updateMachine(id, { lastUsed: Date.now() });
 	persistMachines();
 	location.reload();
 }
 function createMachine(opts = {}) {
 	const base = activeMachine() || {};
-	let name = String(opts.name || "").trim().slice(0, 40);
+	let name = String(opts.name || "")
+		.trim()
+		.slice(0, 40);
 	if (!name) {
 		let n = machines.length + 1;
 		name = `Machine ${n}`;
-		while (machines.some((m) => m.name === name)) { n++; name = `Machine ${n}`; }
+		while (machines.some((m) => m.name === name)) {
+			n++;
+			name = `Machine ${n}`;
+		}
 	}
 	const m = sanitizeMachine({
-		id: newMachineId(), name,
-		memMiB: opts.memMiB ?? base.memMiB, cpus: opts.cpus ?? base.cpus,
-		provider: base.provider || "openrouter", model: base.model || "",
-		net: base.net || "fetch", wisp: base.wisp || "",
-		createdAt: Date.now(), lastUsed: 0,
+		id: newMachineId(),
+		name,
+		memMiB: opts.memMiB ?? base.memMiB,
+		cpus: opts.cpus ?? base.cpus,
+		provider: base.provider || "openrouter",
+		model: base.model || "",
+		net: base.net || "fetch",
+		wisp: base.wisp || "",
+		createdAt: Date.now(),
+		lastUsed: 0,
 	});
 	machines.push(m);
 	persistMachines();
@@ -951,10 +1103,22 @@ function createMachine(opts = {}) {
 async function deleteMachine(id) {
 	const m = machineById(id);
 	if (!m) return false;
-	if (machines.length <= 1) { toast("Keep at least one machine"); return false; }
-	if (id === activeMachineId && booted) { toast("Switch to another machine first, then delete this one"); return false; }
-	if (machineInUse(id) && id !== heldLockFor) { toast(`“${m.name}” is in use in another tab`); return false; }
-	if (!(await removeMachineDisks(m))) { toast(`Could not delete the disk for “${m.name}” — it may be open in another tab`); return false; }
+	if (machines.length <= 1) {
+		toast("Keep at least one machine");
+		return false;
+	}
+	if (id === activeMachineId && booted) {
+		toast("Switch to another machine first, then delete this one");
+		return false;
+	}
+	if (machineInUse(id) && id !== heldLockFor) {
+		toast(`“${m.name}” is in use in another tab`);
+		return false;
+	}
+	if (!(await removeMachineDisks(m))) {
+		toast(`Could not delete the disk for “${m.name}” — it may be open in another tab`);
+		return false;
+	}
 	localStorage.removeItem(`bayang.convos.${id}`);
 	if (id === "default") localStorage.removeItem("bayang.convos");
 	localStorage.removeItem(lockKeyFor(id));
@@ -965,11 +1129,17 @@ async function deleteMachine(id) {
 }
 async function resetMachineDisk(m) {
 	if (!m) return;
-	if (m.id !== activeMachineId && machineInUse(m.id)) { toast(`“${m.name}” is in use in another tab`); return; }
+	if (m.id !== activeMachineId && machineInUse(m.id)) {
+		toast(`“${m.name}” is in use in another tab`);
+		return;
+	}
 	localStorage.removeItem(`bayang.convos.${m.id}`);
 	if (m.id === "default") localStorage.removeItem("bayang.convos");
 	if (m.id !== activeMachineId) {
-		if (!(await removeMachineDisks(m))) { toast(`Could not reset the disk for “${m.name}”`); return; }
+		if (!(await removeMachineDisks(m))) {
+			toast(`Could not reset the disk for “${m.name}”`);
+			return;
+		}
 		toast(`Disk reset for ${m.name}`);
 		paintMachines();
 		return;
@@ -977,8 +1147,12 @@ async function resetMachineDisk(m) {
 	// The running machine: a new disk name (default) or a forgotten disk
 	// (others) is a new disk; stop the kernel first, then reload into it.
 	if (m.id === "default") localStorage.setItem(GEN_KEY, String(diskGen() + 1));
-	try { await kernel?.sync?.({ timeout: 15000 }); } catch {}
-	try { await kernel?.stop?.(); } catch {}
+	try {
+		await kernel?.sync?.({ timeout: 15000 });
+	} catch {}
+	try {
+		await kernel?.stop?.();
+	} catch {}
 	if (m.id !== "default") await removeMachineDisks(m);
 	location.reload();
 }
@@ -987,20 +1161,35 @@ function armDelete(btn, label) {
 	btn.dataset.armed = "1";
 	btn.textContent = "Click again to delete";
 	btn.classList.add("armed");
-	setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = label; btn.classList.remove("armed"); } }, 4000);
+	setTimeout(() => {
+		if (btn.isConnected) {
+			delete btn.dataset.armed;
+			btn.textContent = label;
+			btn.classList.remove("armed");
+		}
+	}, 4000);
 	return false;
 }
 async function machineAction(action, id, btn) {
 	const m = machineById(id);
 	if (!m) return;
-	if (action === "open" || action === "switch") { await switchMachine(id); return; }
+	if (action === "open" || action === "switch") {
+		await switchMachine(id);
+		return;
+	}
 	if (action === "reset") {
 		if (btn && !btn.dataset.armed) {
 			btn.dataset.armed = "1";
 			const old = btn.textContent;
 			btn.textContent = "Click again";
 			btn.classList.add("armed");
-			setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = old; btn.classList.remove("armed"); } }, 4000);
+			setTimeout(() => {
+				if (btn.isConnected) {
+					delete btn.dataset.armed;
+					btn.textContent = old;
+					btn.classList.remove("armed");
+				}
+			}, 4000);
 			return;
 		}
 		await resetMachineDisk(m);
@@ -1032,20 +1221,28 @@ pickerListEl.addEventListener("click", (e) => {
 	if (b) machineAction(b.dataset.action, b.dataset.id, b);
 });
 $("machine-switch").addEventListener("click", () => showPicker());
-$("picker-close").addEventListener("click", () => { hidePicker(); paintPicker(); });
+$("picker-close").addEventListener("click", () => {
+	hidePicker();
+	paintPicker();
+});
 $("picker-new").addEventListener("click", () => {
-	if (busy) { toast("Wait for the current turn to finish"); return; }
+	if (busy) {
+		toast("Wait for the current turn to finish");
+		return;
+	}
 	switchMachine(createMachine().id);
 });
 $("machine-new").addEventListener("click", () => {
-	if (busy) { toast("Wait for the current turn to finish"); return; }
+	if (busy) {
+		toast("Wait for the current turn to finish");
+		return;
+	}
 	const m = createMachine({ name: $("machine-name").value, memMiB: Number($("machine-mem").value), cpus: Number($("machine-cpus").value) });
 	$("machine-name").value = "";
 	switchMachine(m.id);
 });
 $("machine-mem").innerHTML = machineOptions(2048, "mem");
 $("machine-cpus").innerHTML = machineOptions(1, "cpus");
-
 
 let toastTimer = null;
 function toast(msg) {
@@ -1058,7 +1255,10 @@ function toast(msg) {
 
 function bootLog(line, isErr = false) {
 	const d = document.createElement("div");
-	if (isErr) { d.className = "err"; bootEl.classList.add("failed"); }
+	if (isErr) {
+		d.className = "err";
+		bootEl.classList.add("failed");
+	}
 	d.textContent = line;
 	bootLogEl.appendChild(d);
 	bootLogEl.scrollTop = bootLogEl.scrollHeight;
@@ -1136,6 +1336,9 @@ function addMessage(role, text, opts = {}) {
 	body.className = "body";
 	if (role === "agent") {
 		body.innerHTML = renderMarkdown(text);
+		// Code blocks start as escaped text and gain their colours when the grammar
+		// module arrives; the message never waits for it.
+		upgradeCode(body);
 		body._raw = String(text);
 	} else {
 		body.textContent = text;
@@ -1161,7 +1364,9 @@ function callTitle(info) {
 	const human = input.description || (name === "bash" ? "" : input.path || "");
 	if (human) return human;
 	if (name === "bash") {
-		const cmd = String(input.command || "").split("\n")[0].trim();
+		const cmd = String(input.command || "")
+			.split("\n")[0]
+			.trim();
 		return cmd ? cmd.slice(0, 120) : "bash";
 	}
 	return name;
@@ -1253,8 +1458,19 @@ function syncTyping() {
 function copy(text, btn) {
 	const label = btn?.querySelector("span");
 	navigator.clipboard?.writeText(text).then(
-		() => { if (label) { label.textContent = "Copied"; setTimeout(() => (label.textContent = "Copy"), 1400); } toast("Copied to clipboard"); },
-		() => { if (label) { label.textContent = "Copy"; } toast("Could not copy: select the line"); },
+		() => {
+			if (label) {
+				label.textContent = "Copied";
+				setTimeout(() => (label.textContent = "Copy"), 1400);
+			}
+			toast("Copied to clipboard");
+		},
+		() => {
+			if (label) {
+				label.textContent = "Copy";
+			}
+			toast("Could not copy: select the line");
+		},
 	);
 }
 document.addEventListener("click", (e) => {
@@ -1284,7 +1500,11 @@ async function setupGuest() {
 	// guest's runtime facts) at ~/.config/kelir/prompt.md. A disk made from an
 	// older image has none, so seed it from /etc/skel; an agent edit to a prompt
 	// already on the disk is left alone.
-	const ver = await sh("mkdir -p ~/.config/kelir && { [ -f ~/.config/kelir/config.toml ] || cat > ~/.config/kelir/config.toml <<'EOF'\n" + CONFIG_TOML + "EOF\n}; [ -f ~/.config/kelir/prompt.md ] || cp /etc/skel/.config/kelir/prompt.md ~/.config/kelir/prompt.md 2>/dev/null; kelir --version");
+	const ver = await sh(
+		"mkdir -p ~/.config/kelir && { [ -f ~/.config/kelir/config.toml ] || cat > ~/.config/kelir/config.toml <<'EOF'\n" +
+			CONFIG_TOML +
+			"EOF\n}; [ -f ~/.config/kelir/prompt.md ] || cp /etc/skel/.config/kelir/prompt.md ~/.config/kelir/prompt.md 2>/dev/null; kelir --version",
+	);
 	if (ver.code !== 0) throw new Error("kelir is not in the image: " + ver.out);
 	const kelirVer = ver.out.split("\n").pop().trim();
 	bootLog("Agent ready · " + kelirVer);
@@ -1295,8 +1515,11 @@ async function setupGuest() {
 		const gb = Number(mem) >= 1000 ? `${(Number(mem) / 1024).toFixed(1).replace(/\.0$/, "")} GB` : `${mem} MB`;
 		$("specs").innerHTML = [
 			chip(activeMachine()?.name || "", "machine"),
-			chip("kelir", kelirVer.replace(/^kelir\s*/, "")), chip(kern.split(" ")[0], kern.split(" ")[1] || ""),
-			chip(arch, "wasm"), chip(gb, "RAM"), chip(cpus, Number(cpus) === 1 ? "CPU" : "CPUs"),
+			chip("kelir", kelirVer.replace(/^kelir\s*/, "")),
+			chip(kern.split(" ")[0], kern.split(" ")[1] || ""),
+			chip(arch, "wasm"),
+			chip(gb, "RAM"),
+			chip(cpus, Number(cpus) === 1 ? "CPU" : "CPUs"),
 		].join("");
 	} catch {}
 }
@@ -1306,7 +1529,15 @@ async function setupGuest() {
 // writes the actions into the DOM, in order.
 function createRenderer({ live = true } = {}) {
 	let state = initialState();
-	const r = { get failed() { return state.failed; }, set failed(v) { state = { ...state, failed: v }; }, handle };
+	const r = {
+		get failed() {
+			return state.failed;
+		},
+		set failed(v) {
+			state = { ...state, failed: v };
+		},
+		handle,
+	};
 	function handle(line) {
 		const ev = parseLine(line);
 		if (!ev) return;
@@ -1358,7 +1589,6 @@ function createRenderer({ live = true } = {}) {
 	return r;
 }
 
-
 // ---- one turn ------------------------------------------------------------
 async function runTurn(text) {
 	if (busy) return;
@@ -1373,15 +1603,15 @@ async function runTurn(text) {
 	// empty key when that was OpenRouter and the page is now on OpenCode Go.
 	const model = modelEl.value || cfg.defaultModel;
 	const active = convoById(convos.active);
-	const pin = active && active.used && active.provider
-		? { provider: active.provider, model: active.model }
-		: null;
+	const pin = active && active.used && active.provider ? { provider: active.provider, model: active.model } : null;
 	// A chat from before the pair was recorded: its session log is the only place
 	// that says which provider it ran on. A guest that cannot answer must not stop
 	// the turn: kelir resumes the same session it would have anyway.
 	let known = pin;
 	if (!known && active && active.used) {
-		try { known = await sessionPin(active.id); } catch {}
+		try {
+			known = await sessionPin(active.id);
+		} catch {}
 	}
 	if (known && (known.provider !== cfg.provider || (known.model && known.model !== model))) {
 		active.provider = known.provider;
@@ -1411,28 +1641,39 @@ async function runTurn(text) {
 	// Remember what this session is being written with; step_started corrects it
 	// to what the request really used.
 	const c = convoById(convos.active);
-	if (c) { c.provider = cfg.provider; c.model = model; saveConvos(); }
+	if (c) {
+		c.provider = cfg.provider;
+		c.model = model;
+		saveConvos();
+	}
 	const renderer = createRenderer();
 
 	let goKey = "";
 	if (cfg.provider === "opencode-go") {
-		try { goKey = await goCurrentKey(); } catch (e) {
+		try {
+			goKey = await goCurrentKey();
+		} catch (e) {
 			addMessage("agent", "⚠ " + (e.message || e));
 			setStatus("sign in again", "err");
-			busy = false; sendEl.disabled = false; promptEl.disabled = false;
-			stopEl.classList.add("hidden"); document.body.classList.remove("busy"); syncTyping();
+			busy = false;
+			sendEl.disabled = false;
+			promptEl.disabled = false;
+			stopEl.classList.add("hidden");
+			document.body.classList.remove("busy");
+			syncTyping();
 			return;
 		}
 	}
-	const env = cfg.provider === "local"
-		// On-device: kelir talks to the in-page model through the routed host local.llm.
-		? { OPENROUTER_API_KEY: "local", HOME: EMPTY, KELIR_BASE_URL: (await loadLocalLlm()).LOCAL_BASE_URL }
-		: {
-			...(cfg.provider === "opencode-go" ? { KELIR_GO_API_KEY: goKey } : { OPENROUTER_API_KEY: cfg.key }),
-			HOME: EMPTY,
-			// Direct mode: plain HTTP to a routed host, replayed by the page's fetch().
-			...(cfg.net === "fetch" ? { KELIR_BASE_URL: FETCH_BASE_URL } : {}),
-		};
+	const env =
+		cfg.provider === "local"
+			? // On-device: kelir talks to the in-page model through the routed host local.llm.
+				{ OPENROUTER_API_KEY: "local", HOME: EMPTY, KELIR_BASE_URL: (await loadLocalLlm()).LOCAL_BASE_URL }
+			: {
+					...(cfg.provider === "opencode-go" ? { KELIR_GO_API_KEY: goKey } : { OPENROUTER_API_KEY: cfg.key }),
+					HOME: EMPTY,
+					// Direct mode: plain HTTP to a routed host, replayed by the page's fetch().
+					...(cfg.net === "fetch" ? { KELIR_BASE_URL: FETCH_BASE_URL } : {}),
+				};
 
 	// The spawn is the long part (a 56 s on-device prefill is normal): hold the
 	// screen awake from here until the finally below releases it.
@@ -1440,7 +1681,18 @@ async function runTurn(text) {
 	try {
 		const proc = await kernel.spawn(
 			"kelir",
-			["run", "--json", "--name", convos.active, "--provider", cfg.provider === "opencode-go" ? "opencode-go" : "openrouter", "--model", model, ...(cfg.provider === "local" ? ["--max-steps", "12"] : []), text],
+			[
+				"run",
+				"--json",
+				"--name",
+				convos.active,
+				"--provider",
+				cfg.provider === "opencode-go" ? "opencode-go" : "openrouter",
+				"--model",
+				model,
+				...(cfg.provider === "local" ? ["--max-steps", "12"] : []),
+				text,
+			],
 			{ pty: false, env, cwd: EMPTY, timeout: cfg.provider === "local" ? 900000 : 60000 },
 		);
 		running = proc;
@@ -1462,10 +1714,16 @@ async function runTurn(text) {
 			if (buf.trim()) renderer.handle(buf);
 		};
 
-		proc.stderr.pipeTo(new WritableStream({ write(b) {
-			const s = decoder.decode(b, { stream: true });
-			if (s.trim()) addNote(s.trim().slice(0, 500), "err");
-		} })).catch(() => {});
+		proc.stderr
+			.pipeTo(
+				new WritableStream({
+					write(b) {
+						const s = decoder.decode(b, { stream: true });
+						if (s.trim()) addNote(s.trim().slice(0, 500), "err");
+					},
+				}),
+			)
+			.catch(() => {});
 		await pump(proc.stdout).catch(() => {});
 		await proc.ended.catch(() => {});
 	} catch (err) {
@@ -1521,7 +1779,9 @@ $("set-eye").addEventListener("click", () => {
 	const k = $("set-key");
 	const show = k.type === "password";
 	k.type = show ? "text" : "password";
-	$("set-eye").querySelector("use").setAttribute("href", show ? "#i-eyeoff" : "#i-eye");
+	$("set-eye")
+		.querySelector("use")
+		.setAttribute("href", show ? "#i-eyeoff" : "#i-eye");
 });
 promptEl.addEventListener("keydown", (e) => {
 	if (e.key === "Enter" && !e.shiftKey) {
@@ -1549,7 +1809,6 @@ modelEl.addEventListener("change", () => {
 });
 
 // Reset disk lives in Settings → Machine (per machine): see resetMachineDisk.
-
 
 // ---- conversations ---------------------------------------------------------
 // Each conversation is one named kelir session in the guest (`kelir run --name
@@ -1585,7 +1844,10 @@ function touchConvo(text) {
 	const c = convoById(convos.active);
 	if (!c) return;
 	if (!c.title) c.title = text.replace(/\s+/g, " ").trim().slice(0, 60);
-	if (!c.provider && cfg) { c.provider = cfg.provider; c.model = modelEl.value || cfg.defaultModel; }
+	if (!c.provider && cfg) {
+		c.provider = cfg.provider;
+		c.model = modelEl.value || cfg.defaultModel;
+	}
 	c.used = true;
 	c.updated = Date.now();
 	convos.list.sort((a, b) => b.updated - a.updated);
@@ -1649,7 +1911,11 @@ async function sessionPin(id) {
 	let pin = null;
 	for (const line of r.out.split("\n")) {
 		let ev;
-		try { ev = JSON.parse(line); } catch { continue; }
+		try {
+			ev = JSON.parse(line);
+		} catch {
+			continue;
+		}
 		if ((ev.type === "session_started" || ev.type === "step_started") && ev.provider) pin = { provider: ev.provider, model: ev.model || pin?.model || "" };
 	}
 	return pin;
@@ -1669,7 +1935,11 @@ async function replayConvo(id) {
 	if (r.code !== 0 || !r.out) return;
 	for (const line of r.out.split("\n")) {
 		let ev;
-		try { ev = JSON.parse(line); } catch { continue; }
+		try {
+			ev = JSON.parse(line);
+		} catch {
+			continue;
+		}
 		if ((ev.type === "session_started" || ev.type === "step_started") && ev.provider) {
 			c.provider = ev.provider;
 			if (ev.model) c.model = ev.model;
@@ -1710,7 +1980,10 @@ async function newConvo() {
 	if (busy || !kernel) return;
 	setDrawer(false);
 	const cur = convoById(convos.active);
-	if (cur && !cur.used) { promptEl.focus(); return; } // already on a blank one
+	if (cur && !cur.used) {
+		promptEl.focus();
+		return;
+	} // already on a blank one
 	const c = { id: newConvoId(), title: "", used: false, updated: Date.now() };
 	convos.list.unshift(c);
 	convos.active = c.id;
@@ -1746,11 +2019,16 @@ $("drawer-scrim").addEventListener("click", () => setDrawer(false));
 $("new-chat").addEventListener("click", newConvo);
 convoListEl.addEventListener("click", (e) => {
 	const del = e.target.closest(".convo-del");
-	if (del) { deleteConvo(del.dataset.id); return; }
+	if (del) {
+		deleteConvo(del.dataset.id);
+		return;
+	}
 	const pick = e.target.closest(".convo-pick");
 	if (pick) switchConvo(pick.dataset.id);
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && isDrawerOpen()) setDrawer(false); });
+document.addEventListener("keydown", (e) => {
+	if (e.key === "Escape" && isDrawerOpen()) setDrawer(false);
+});
 
 // Swipe: right on the chat opens the drawer, left on the drawer closes it. Plain
 // touch handling; a swipe that starts inside the Android system edge (the back
@@ -1761,7 +2039,10 @@ const noSwipe = ".code, .tbl, .call .out, textarea, input, select";
 const drawerW = () => drawerEl.getBoundingClientRect().width || Math.min(300, innerWidth * 0.86);
 let drag = null; // { id, x0, y0, dx, mode, wasOpen }
 function swipeStart(e) {
-	if (e.touches.length !== 1) { drag = null; return; }
+	if (e.touches.length !== 1) {
+		drag = null;
+		return;
+	}
 	const t = e.touches[0];
 	const wasOpen = isDrawerOpen();
 	const el = document.elementFromPoint(t.clientX, t.clientY) || e.target;
@@ -1771,14 +2052,23 @@ function swipeStart(e) {
 function swipeMove(e) {
 	if (!drag) return;
 	const t = Array.from(e.touches).find((x) => x.identifier === drag.id);
-	if (!t) { drag = null; return; }
+	if (!t) {
+		drag = null;
+		return;
+	}
 	const dx = t.clientX - drag.x0;
 	const dy = t.clientY - drag.y0;
 	const w = drawerW();
 	if (!drag.mode) {
-		if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { drag = null; return; } // vertical: scroll
+		if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+			drag = null;
+			return;
+		} // vertical: scroll
 		if (Math.abs(dx) < 16) return;
-		if (drag.wasOpen ? dx > 0 : dx < 0) { drag = null; return; } // wrong way
+		if (drag.wasOpen ? dx > 0 : dx < 0) {
+			drag = null;
+			return;
+		} // wrong way
 		drag.mode = drag.wasOpen ? "close" : "open";
 		drawerEl.style.transition = "none";
 		drawerEl.style.visibility = "visible";
@@ -1893,7 +2183,11 @@ async function shareTake(id) {
 			const tx = db.transaction(SHARE_STORE, "readwrite");
 			const st = tx.objectStore(SHARE_STORE);
 			const g = st.get(id);
-			g.onsuccess = () => { const v = g.result; st.delete(id); resolve(v || null); };
+			g.onsuccess = () => {
+				const v = g.result;
+				st.delete(id);
+				resolve(v || null);
+			};
 			g.onerror = () => reject(g.error);
 		});
 		db.close();
@@ -1911,7 +2205,10 @@ async function consumeShareDraft() {
 	url.searchParams.delete("share");
 	history.replaceState(null, "", url.pathname + url.search + url.hash);
 	const draft = await shareTake(id);
-	if (!draft) { toast("That share is gone — share it again"); return; }
+	if (!draft) {
+		toast("That share is gone — share it again");
+		return;
+	}
 	const lines = [draft.title, draft.text, draft.url].map((s) => String(s || "").trim()).filter(Boolean);
 	let text = lines.join("\n");
 	for (const f of draft.files || []) {
@@ -1937,7 +2234,12 @@ async function consumeShareDraft() {
 // so two pasted screenshots do not overwrite each other.
 async function putGuestFile(name, bytes) {
 	if (!kernel) throw new Error("the machine is not running yet");
-	const clean = String(name || "file").replace(/[^\w.\- ]+/g, "_").replace(/^\.+/, "").trim().slice(0, 80) || "file";
+	const clean =
+		String(name || "file")
+			.replace(/[^\w.\- ]+/g, "_")
+			.replace(/^\.+/, "")
+			.trim()
+			.slice(0, 80) || "file";
 	const ext = (clean.match(/\.[A-Za-z0-9]{1,8}$/) || [""])[0];
 	const base = ext ? clean.slice(0, -ext.length) : clean;
 	const unique = `${base}-${crypto.randomUUID().slice(0, 4)}${ext}`;
@@ -1947,17 +2249,28 @@ async function putGuestFile(name, bytes) {
 		timeout: 180000,
 		maxBuffer: 1 << 20,
 	});
-	if (r.exitCode !== 0) throw new Error(String(r.stderr || "could not write the file").trim().slice(0, 160));
+	if (r.exitCode !== 0)
+		throw new Error(
+			String(r.stderr || "could not write the file")
+				.trim()
+				.slice(0, 160),
+		);
 	return `${EMPTY}/uploads/${unique}`;
 }
 
 async function attachFiles(list) {
 	const files = Array.from(list || []).filter((f) => f && f.size);
 	if (!files.length) return;
-	if (!kernel || busy) { toast("Wait for the machine to be ready"); return; }
+	if (!kernel || busy) {
+		toast("Wait for the machine to be ready");
+		return;
+	}
 	let added = 0;
 	for (const f of files) {
-		if (f.size > 25 * 1024 * 1024) { toast(`${f.name || "That file"} is over 25 MB`); continue; }
+		if (f.size > 25 * 1024 * 1024) {
+			toast(`${f.name || "That file"} is over 25 MB`);
+			continue;
+		}
 		try {
 			const path = await putGuestFile(f.name, new Uint8Array(await f.arrayBuffer()));
 			promptEl.value = (promptEl.value.trimEnd() ? promptEl.value.trimEnd() + "\n" : "") + `[attached: ${path}]`;
@@ -1982,13 +2295,20 @@ async function wakeAcquire() {
 	if (!wakeWanted || wakeLock || !navigator.wakeLock) return;
 	try {
 		wakeLock = await navigator.wakeLock.request("screen");
-		wakeLock.addEventListener("release", () => { wakeLock = null; });
+		wakeLock.addEventListener("release", () => {
+			wakeLock = null;
+		});
 	} catch {}
 }
-function wakeStart() { wakeWanted = true; wakeAcquire(); }
+function wakeStart() {
+	wakeWanted = true;
+	wakeAcquire();
+}
 function wakeStop() {
 	wakeWanted = false;
-	try { wakeLock?.release?.(); } catch {}
+	try {
+		wakeLock?.release?.();
+	} catch {}
 	wakeLock = null;
 }
 
@@ -2001,10 +2321,14 @@ function setBadge(n) {
 		else navigator.clearAppBadge?.();
 	} catch {}
 }
-function clearBadge() { if (unread) setBadge(0); }
+function clearBadge() {
+	if (unread) setBadge(0);
+}
 async function askNotify() {
 	if (!("Notification" in window) || Notification.permission !== "default" || !window.isSecureContext) return;
-	try { await Notification.requestPermission(); } catch {}
+	try {
+		await Notification.requestPermission();
+	} catch {}
 }
 async function notifyTurn(ok) {
 	if (!("Notification" in window) || Notification.permission !== "granted") return;
@@ -2023,7 +2347,9 @@ async function notifyTurn(ok) {
 			return;
 		}
 	} catch {}
-	try { new Notification("bayang", { body, tag: "bayang-turn" }); } catch {}
+	try {
+		new Notification("bayang", { body, tag: "bayang-turn" });
+	} catch {}
 }
 document.addEventListener("visibilitychange", () => {
 	if (document.visibilityState !== "visible") return;
@@ -2035,19 +2361,28 @@ document.addEventListener("visibilitychange", () => {
 const fmtBytes = (n) => {
 	if (n == null || !Number.isFinite(Number(n))) return "?";
 	const u = ["B", "KB", "MB", "GB", "TB"];
-	let v = Number(n), i = 0;
-	while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+	let v = Number(n),
+		i = 0;
+	while (v >= 1024 && i < u.length - 1) {
+		v /= 1024;
+		i++;
+	}
 	return `${v >= 10 || i < 2 ? Math.round(v) : v.toFixed(1)} ${u[i]}`;
 };
 async function paintStorage() {
-	const line = $("storage-line"), note = $("storage-note"), btn = $("storage-persist");
+	const line = $("storage-line"),
+		note = $("storage-note"),
+		btn = $("storage-persist");
 	if (!line) return;
-	let est = null, persisted = false;
-	try { est = await navigator.storage?.estimate?.(); } catch {}
-	try { persisted = !!(await navigator.storage?.persisted?.()); } catch {}
-	line.textContent = est?.usage != null
-		? `${fmtBytes(est.usage)} of ${fmtBytes(est.quota)} used`
-		: "Storage usage is not available in this browser";
+	let est = null,
+		persisted = false;
+	try {
+		est = await navigator.storage?.estimate?.();
+	} catch {}
+	try {
+		persisted = !!(await navigator.storage?.persisted?.());
+	} catch {}
+	line.textContent = est?.usage != null ? `${fmtBytes(est.usage)} of ${fmtBytes(est.quota)} used` : "Storage usage is not available in this browser";
 	if (persisted) {
 		btn.classList.add("hidden");
 		note.textContent = "This browser will keep bayang's data: disks and chat indexes are exempt from eviction under storage pressure.";
@@ -2058,7 +2393,9 @@ async function paintStorage() {
 }
 async function keepStorage() {
 	let ok = false;
-	try { ok = await navigator.storage?.persist?.(); } catch {}
+	try {
+		ok = await navigator.storage?.persist?.();
+	} catch {}
 	toast(ok ? "This browser will keep your machines" : "The browser did not grant it — it may still keep them, but can evict them");
 	paintStorage();
 }
@@ -2066,7 +2403,9 @@ let persistTried = false;
 function autoPersist() {
 	if (persistTried) return;
 	persistTried = true;
-	try { navigator.storage?.persist?.().catch(() => {}); } catch {}
+	try {
+		navigator.storage?.persist?.().catch(() => {});
+	} catch {}
 }
 function downloadBlob(blob, filename) {
 	const a = document.createElement("a");
@@ -2078,7 +2417,10 @@ function downloadBlob(blob, filename) {
 	setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 async function exportHome() {
-	if (!kernel || busy) { toast("Wait for the current turn to finish"); return; }
+	if (!kernel || busy) {
+		toast("Wait for the current turn to finish");
+		return;
+	}
 	try {
 		await kernel.sync({ timeout: 15000 }).catch(() => {});
 		const r = await kernel.exec("sh", ["-lc", "cd /home/user && tar czf - . 2>/dev/null"], {
@@ -2088,7 +2430,11 @@ async function exportHome() {
 		});
 		if (r.exitCode !== 0 || !r.stdout || !r.stdout.length) throw new Error("tar produced nothing");
 		const m = activeMachine();
-		const slug = String(m?.name || "machine").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "machine";
+		const slug =
+			String(m?.name || "machine")
+				.toLowerCase()
+				.replace(/[^a-z0-9]+/g, "-")
+				.replace(/^-|-$/g, "") || "machine";
 		const now = new Date();
 		const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 		downloadBlob(new Blob([r.stdout], { type: "application/gzip" }), `bayang-${slug}-home-${day}.tar.gz`);
@@ -2098,17 +2444,33 @@ async function exportHome() {
 	}
 }
 async function importHome(file) {
-	if (!kernel || busy) { toast("Wait for the current turn to finish"); return; }
+	if (!kernel || busy) {
+		toast("Wait for the current turn to finish");
+		return;
+	}
 	if (!file) return;
-	if (file.size > 32 * 1024 * 1024) { toast("Over 32 MB: import is meant for a home export"); return; }
+	if (file.size > 32 * 1024 * 1024) {
+		toast("Over 32 MB: import is meant for a home export");
+		return;
+	}
 	const bytes = new Uint8Array(await file.arrayBuffer());
-	if (bytes.length < 20 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) { toast("That is not a .tar.gz from bayang"); return; }
+	if (bytes.length < 20 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
+		toast("That is not a .tar.gz from bayang");
+		return;
+	}
 	if (!confirm(`Import this archive into “${activeMachine()?.name || "this machine"}”? Files with the same names are overwritten.`)) return;
 	try {
 		const w = await kernel.exec("sh", ["-lc", "cat > /tmp/bayang-home.tar.gz"], { input: bytes, timeout: 180000 });
 		if (w.exitCode !== 0) throw new Error("could not upload the archive");
-		const x = await kernel.exec("sh", ["-lc", "mkdir -p /home/user && tar xzf /tmp/bayang-home.tar.gz -C /home/user && rm -f /tmp/bayang-home.tar.gz"], { timeout: 180000 });
-		if (x.exitCode !== 0) throw new Error(String(x.stderr || "tar failed").trim().slice(0, 160));
+		const x = await kernel.exec("sh", ["-lc", "mkdir -p /home/user && tar xzf /tmp/bayang-home.tar.gz -C /home/user && rm -f /tmp/bayang-home.tar.gz"], {
+			timeout: 180000,
+		});
+		if (x.exitCode !== 0)
+			throw new Error(
+				String(x.stderr || "tar failed")
+					.trim()
+					.slice(0, 160),
+			);
 		await kernel.sync({ timeout: 15000 }).catch(() => {});
 		toast("Home imported — reloading");
 		setTimeout(() => location.reload(), 600);
@@ -2123,7 +2485,9 @@ let recognizer = null;
 let listening = false;
 function voiceStop() {
 	listening = false;
-	try { recognizer?.stop(); } catch {}
+	try {
+		recognizer?.stop();
+	} catch {}
 	$("mic")?.classList.remove("rec");
 	$("mic")?.setAttribute("aria-pressed", "false");
 }
@@ -2146,7 +2510,12 @@ function makeRecognizer() {
 		voiceStop();
 	};
 	r.onend = () => {
-		if (listening) { try { r.start(); } catch {} return; }
+		if (listening) {
+			try {
+				r.start();
+			} catch {}
+			return;
+		}
 		$("mic")?.classList.remove("rec");
 		$("mic")?.setAttribute("aria-pressed", "false");
 	};
@@ -2154,7 +2523,10 @@ function makeRecognizer() {
 }
 function voiceToggle() {
 	if (!SpeechRec || !kernel) return;
-	if (listening) { voiceStop(); return; }
+	if (listening) {
+		voiceStop();
+		return;
+	}
 	listening = true;
 	recognizer ||= makeRecognizer();
 	try {
@@ -2220,8 +2592,20 @@ $("home-import-file")?.addEventListener("change", async (e) => {
 	await importHome(f);
 });
 
-// For the tests: the same switches the UI uses, without needing a model turn.
-window.__kelirPwa = {
+// The test and design-review hooks. They are the same functions the UI calls,
+// including ones that delete a machine's disk, so they are NOT in the production
+// page by default: ?debug (or the dev server, or __kelirDebug before boot) turns
+// them on. test/*.mjs and tests/*.spec.ts pass ?debug.
+const DEBUG = (() => {
+	try {
+		if (globalThis.__kelirDebug) return true;
+		if (new URL(location.href).searchParams.has("debug")) return true;
+		return !!import.meta.env?.DEV;
+	} catch { return false; }
+})();
+// For the tests PWA/design-review used to reach into the page for these; they can
+// delete a machine's disk and switch machines, so they are off unless ?debug.
+if (DEBUG) window.__kelirPwa = {
 	putGuestFile,
 	attachFiles,
 	exportHome,
@@ -2246,7 +2630,11 @@ async function main() {
 			sessionStorage.removeItem("bayang.bootMachine");
 			if (machineById(req)) {
 				bootRequested = true;
-				if (req !== activeMachineId) { activeMachineId = req; persistMachines(); convos = loadConvos(); }
+				if (req !== activeMachineId) {
+					activeMachineId = req;
+					persistMachines();
+					convos = loadConvos();
+				}
 			}
 		}
 	} catch {}
@@ -2281,12 +2669,20 @@ function askLocalNetwork(url) {
 		const ws = new WebSocket(url);
 		ws.binaryType = "arraybuffer";
 		ws.onerror = () => {};
-		setTimeout(() => { try { ws.close(); } catch {} }, 3000);
+		setTimeout(() => {
+			try {
+				ws.close();
+			} catch {}
+		}, 3000);
 	} catch {}
 }
 
 async function localNetworkState() {
-	try { return (await navigator.permissions.query({ name: LOCAL_NETWORK_PERMISSION })).state; } catch { return "unavailable"; }
+	try {
+		return (await navigator.permissions.query({ name: LOCAL_NETWORK_PERMISSION })).state;
+	} catch {
+		return "unavailable";
+	}
 }
 
 async function boot(settings) {
@@ -2362,7 +2758,10 @@ async function boot(settings) {
 	modelEl.value = cfg.defaultModel;
 
 	bootLog(`Starting the kernel · network: ${local ? "on-device model only" : settings.net === "fetch" ? "direct (fetch)" : wispUrl}`);
-	if (machine) bootLog(`Machine ${machine.name} · ${effectiveMemMiB(machine)} MiB RAM · ${effectiveCpus(machine)} CPU${effectiveCpus(machine) === 1 ? "" : "s"} · ${providerLabel(settings.provider)} · disk ${diskNameFor(machine)}`);
+	if (machine)
+		bootLog(
+			`Machine ${machine.name} · ${effectiveMemMiB(machine)} MiB RAM · ${effectiveCpus(machine)} CPU${effectiveCpus(machine) === 1 ? "" : "s"} · ${providerLabel(settings.provider)} · disk ${diskNameFor(machine)}`,
+		);
 	const t0 = performance.now();
 	let distro;
 	try {
@@ -2374,7 +2773,7 @@ async function boot(settings) {
 	}
 	const common = {
 		distro,
-		memoryMiB: machine ? effectiveMemMiB(machine) : (local ? GUEST_MIB_LOCAL : 2048),
+		memoryMiB: machine ? effectiveMemMiB(machine) : local ? GUEST_MIB_LOCAL : 2048,
 		cpus: machine ? effectiveCpus(machine) : 1,
 		log: (m) => {
 			const s = String(m);
@@ -2420,7 +2819,11 @@ async function boot(settings) {
 	if (settings.provider === "opencode-go" && settings.goAuth) {
 		// The workspace header lives in the guest's config, so it must be there before any
 		// turn — including one a saved chat resumes.
-		try { await goCurrentKey(); } catch (e) { bootLog("OpenCode sign-in: " + (e.message || e), true); }
+		try {
+			await goCurrentKey();
+		} catch (e) {
+			bootLog("OpenCode sign-in: " + (e.message || e), true);
+		}
 	}
 	if (settings.provider === "opencode-go" && !settings.goAuth) {
 		bootLog("Signing in to OpenCode");
@@ -2445,7 +2848,27 @@ async function boot(settings) {
 	setStatus("ready", "ok");
 	// Don't pop the on-screen keyboard on touch devices; the user taps the box.
 	if (window.matchMedia("(hover: hover)").matches) promptEl.focus();
-	window.__kelir = { kernel, runTurn, cfg, get busy() { return busy; }, get convos() { return convos; }, newConvo, switchConvo, deleteConvo, machines: () => machines.map((m) => ({ ...m })), activeMachine: () => ({ ...activeMachine() }), switchMachine, createMachine, deleteMachine, resetMachineDisk, machineInUse };
+	if (DEBUG) window.__kelir = {
+		kernel,
+		runTurn,
+		cfg,
+		get busy() {
+			return busy;
+		},
+		get convos() {
+			return convos;
+		},
+		newConvo,
+		switchConvo,
+		deleteConvo,
+		machines: () => machines.map((m) => ({ ...m })),
+		activeMachine: () => ({ ...activeMachine() }),
+		switchMachine,
+		createMachine,
+		deleteMachine,
+		resetMachineDisk,
+		machineInUse,
+	};
 	await replayConvo(convos.active);
 	paintConvos();
 	await consumeShareDraft();
@@ -2471,23 +2894,32 @@ async function guestNetworkBackend() {
 	}
 }
 function localWispOnPublicPage(settings) {
-	return settings.net === "custom" && isLocalWisp(settings.wisp) &&
-		window.isSecureContext && location.protocol === "https:";
+	return settings.net === "custom" && isLocalWisp(settings.wisp) && window.isSecureContext && location.protocol === "https:";
 }
 async function ensureGuestNetwork(settings) {
 	if (!localWispOnPublicPage(settings) || !kernel) return;
-	if (await localNetworkState() === "granted") return;
+	if ((await localNetworkState()) === "granted") return;
 	if (!(await guestNetworkBackend())) return; // the browser let it through already
 	setStatus("allow local network", "err", "allow local net");
 	openSettings({ localNetwork: true });
 }
 
-// Render hooks for the UI tests and design review (no model needed).
-window.__kelirUi = { addMessage, addCall, updateCall, settleCall, addNote, clearEmpty, flow, resetFlow: () => { turnFlow = null; } };
+if (DEBUG) window.__kelirUi = {
+	addMessage,
+	addCall,
+	updateCall,
+	settleCall,
+	addNote,
+	clearEmpty,
+	flow,
+	resetFlow: () => {
+		turnFlow = null;
+	},
+};
 
 // A returning ?code= (or ?error=) is finished before anything boots: on success
 // the key is saved and the page reloads clean; on failure the dialog shows why.
 finishConnect().then((handled) => {
 	if (!handled) main();
 });
-window.__kelirOauth = { pkceChallenge, connectStart, exchangeCode, describeKey, finishConnect, OR };
+if (DEBUG) window.__kelirOauth = { pkceChallenge, connectStart, exchangeCode, describeKey, finishConnect, OR };

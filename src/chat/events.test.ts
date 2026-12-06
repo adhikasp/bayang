@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialState, parseLine, reduce, resetTurn, splitLines, type Action } from "./events.ts";
+import { initialState, parseLine, reduce, splitLines, type Action } from "./events.ts";
 
 const run = (events: any[], opts = { live: true }) => {
 	let s = initialState();
