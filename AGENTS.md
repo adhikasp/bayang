@@ -202,6 +202,35 @@ and the post that explains the idea ([*Bayang: a discardable agent runtime in
 your browser*](https://adhikasp.id/posts/bayang-discardable-agent-runtime-in-your-browser/)).
 Nothing there is saved, so the tab hides Save & restart.
 
+## The empty state's starter prompts
+
+The four chips over the composer (`#suggest` in `index.html`, one `<button data-prompt>`
+per prompt) are the whole first impression: a first-time visitor on the free trial sees
+exactly these, because the `.needs-net` pair (Fetch a web page, Clone a repo) is hidden
+whenever the network mode is Direct (`body[data-net="fetch"]` — which the free trial,
+the on-device model and an OpenRouter key all are). The order puts the two app-building
+prompts first on purpose: "make me an app" is the thing bayang does that a chat window
+does not, and a calculator and a notes app are small enough to arrive in one turn.
+
+Write each one as an ordinary sentence a person would say, but keep the constraints that
+the free tier needs, because these prompts are judged on the free models too (shared
+relay, `max_tokens` 4096, a small model on a ~1.7k-token system prompt):
+
+- **name the size**: "keep the page small, under ~80 lines, in one file" — a 10 KB page
+  does not fit in one `edit` call and arrives truncated (`edit: missing path`);
+- **name the destination** when it matters (`~/apps/notes/index.html`), so the file lands
+  in the Apps list instead of beside it;
+- **do not say "read apps.md first"**: that `cat`s a 9 KB doc into the context and costs
+  the small model the turn. The prompt block already points at the file; the agent reads
+  it when the task needs it;
+- **say what proves it works**: "list the notes with their dates", "still there when I
+  close the tab" — the agent then exercises that path itself.
+
+`test/starter-prompts.mjs` is the acceptance test: it runs each chip on the deployed site
+through the free trial, opens what the agent wrote from the Apps view and exercises it
+(calculator: `7 × 8 = 56`; notes: a note lands as a file and is still listed after a page
+reload). It is a real-turn test, so it needs the relay or a key.
+
 ## Conversation list: desktop sidebar, phone drawer
 
 At ≥761px (the settings breakpoint) the conversation list is a 280px sidebar
@@ -296,9 +325,11 @@ and interval with `bayang.onCleanup`, and remember each call is a **fresh shell*
 
 Tests: `test/apps.mjs` (view, offline), `test/apps-bridge.mjs` (bridge + failure modes, offline),
 `test/apps-embed.mjs` (embeds in a reply, offline), `test/apps-dogfood.mjs` (the three dogfood apps
-in the real guest), `test/apps-prompt.mjs` (the prompt marker in a real guest, no turn) and
+in the real guest), `test/apps-prompt.mjs` (the prompt marker in a real guest, no turn),
 `test/apps-author.mjs` (a real turn: kelir is asked for an app and what it wrote is opened and
-checked). `test/apps-mock.mjs` is the guest stub, `test/apps-dogfood-apps.mjs` holds the three
+checked) and `test/starter-prompts.mjs` (a real turn for each starter prompt on the empty state,
+opened from the Apps view and exercised: the calculator must compute, a note must land as a file
+and survive a reload). `test/apps-mock.mjs` is the guest stub, `test/apps-dogfood-apps.mjs` holds the three
 apps' HTML so the offline and real-guest drivers seed byte-identical files, and
 `test/apps-embed-shots.mjs` is the design review (two live embeds, desktop + phone, dark + light).
 
@@ -448,6 +479,7 @@ APP_URL=… node test/apps-embed-shots.mjs  # design review: two live embeds × 
 APP_URL=… node test/apps-dogfood.mjs  # real guest: system-info, file-browser, python-data apps end to end
 APP_URL=… node test/apps-prompt.mjs   # real guest: the prompt marker upgrades an old disk, keeps a customised one
 APP_URL=… node test/apps-author.mjs   # real turn: ask kelir for an app, then open what it wrote
+APP_URL=… node test/starter-prompts.mjs  # real turn per starter prompt, then exercise the app (free relay: a first-time visitor)
 ```
 
 `test/nav-helpers.mjs` holds the two things a driver needs now that destinations live in the

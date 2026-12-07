@@ -17,7 +17,8 @@ for (const [name, opts] of [
 	const page = await ctx.newPage();
 	await page.goto(debugUrl(URL));
 	await page.waitForFunction(() => document.querySelector("#status")?.className === "ok", { timeout: 120000 });
-	await page.click(".suggest button >> nth=1"); // Write and run a script
+	// By label, not index: the starter list grows and reorders.
+	await page.click('#suggest button:has(.s-t:text-is("Write and run a script"))');
 	await page.waitForFunction(() => window.__kelir.busy, { timeout: 10000 });
 	for (let i = 0; i < 40; i++) {
 		if (await page.$(".call.running")) break;
