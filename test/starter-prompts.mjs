@@ -104,12 +104,13 @@ for (const chip of CHIPS) {
 		check("notes: a save button", !!save);
 		if (save) await save.click();
 		await page.waitForTimeout(6000);
-		// Where the app keeps its notes is its own choice (data/, notes/, ~/notes/):
-		// look for the text, not a path.
-		const f = (await guest(page, 'grep -rl "milk and coffee" /home/user 2>/dev/null | grep -v apps/notes/index.html | head -3')).trim();
-		console.log("  saved at:", JSON.stringify(f));
+		// Where the app keeps its notes is its own choice (data/, notes/, ~/notes/),
+		// and the agent names the file after whatever it likes — so prove it by the
+		// file's content, not by its path.
+		const f = (await guest(page, 'grep -rl "milk and coffee" /home/user 2>/dev/null | grep -v "apps/notes/index.html" | head -1')).trim();
+		console.log("  saved at:", JSON.stringify(f || "(nowhere)"));
 		const shown = await page.evaluate(() => document.querySelector("#app-root").innerText.replace(/\s+/g, " "));
-		check("notes: the note reached the disk", /shopping|milk and coffee/.test(f), shown.slice(0, 140));
+		check("notes: the note reached a file on the machine", !!f, shown.slice(0, 140));
 		// Reload the page: the disk survives, so the note must come back.
 		await page.reload({ waitUntil: "domcontentloaded" });
 		await page.waitForFunction(() => document.querySelector("#status")?.className === "ok", null, { timeout: 300000 });
