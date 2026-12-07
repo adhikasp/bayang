@@ -94,8 +94,8 @@ const DEFAULT_MODEL = "stealth/tinsel-alpha";
 const GO_DEFAULT_MODEL = "deepseek-v4.1-flash";
 const GO_MODELS_URL = "https://opencode.ai/inference/go/v1/models"; // answers CORS *, no key needed
 // Guest-visible plain-HTTP host -> the https origin the page's fetch() replays it against.
-// "free.bayang" is the keyless free-trial provider: a server-side relay holds a
-// $0-limit OpenRouter key and relays only :free models. Always the public origin, so a dev copy shares the same trial.
+// "free.bayang" is the keyless free-trial provider: a server-side relay holds the key and serves free models only.
+// Always the public origin, so a dev copy shares the same trial.
 const FREE_ORIGIN = globalThis.__bayangFreeOrigin || "https://bayang.adhikasp.id/free";
 const FETCH_HOSTS = { "openrouter.ai": "https://openrouter.ai", "free.bayang": FREE_ORIGIN };
 const FREE_BASE_URL = "http://free.bayang/v1";
