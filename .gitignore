@@ -23,3 +23,6 @@ playwright-report/
 .vite/
 coverage/
 *.tsbuildinfo
+
+# Rust build output (from building outside this repo).
+target/
