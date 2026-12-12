@@ -2844,6 +2844,45 @@ promptEl.addEventListener("keydown", (e) => {
 		submit();
 	}
 });
+// ---- a live app must not eat the chat box's keystrokes ---------------------
+// An app (embedded in a reply or open in the Apps view) loads straight into this
+// page, so its `keydown` handlers on document/window see every key typed
+// anywhere, and a game that cancels them (arrows, WASD, space, or everything)
+// leaves the composer unable to type; one that keeps calling canvas.focus()
+// takes the caret away outright. Two guards, both about *page* controls only:
+//   1. keys typed into a page-owned field stop at <body>, below document and
+//      window where apps listen; Escape still passes (it closes views).
+//   2. an element inside an app that takes focus with no gesture inside the app
+//      (a pointer press or key press on it) hands focus back to the page field
+//      that had it.
+// Not covered: a capture-phase listener on window that cancels keys (it runs
+// before the target; nothing in the page can undo a preventDefault).
+const inAppEl = (el) => !!el?.closest?.(".md-app-body, #app-root");
+const isPageField = (el) => !!el?.matches?.("textarea, input, select, [contenteditable]") && !inAppEl(el);
+for (const type of ["keydown", "keypress", "keyup"]) {
+	document.body.addEventListener(type, (e) => {
+		if (e.key !== "Escape" && isPageField(e.target)) e.stopPropagation();
+	});
+}
+let appIntentAt = 0;
+let lastField = null;
+const markIntent = (e) => {
+	// a press inside the app is intent to give it focus; a press on a page field is
+	// intent to take it back, so an app's earlier click no longer licenses a grab
+	appIntentAt = inAppEl(e.target) ? performance.now() : 0;
+};
+document.addEventListener("pointerdown", markIntent, true);
+document.addEventListener("keydown", markIntent, true);
+document.addEventListener("focusin", (e) => {
+	if (isPageField(e.target)) {
+		lastField = e.target;
+		return;
+	}
+	if (inAppEl(e.target) && performance.now() - appIntentAt > 800 && lastField?.isConnected && !lastField.disabled && !lastField.closest("[hidden], .hidden")) {
+		lastField.focus({ preventScroll: true });
+	}
+});
+
 promptEl.addEventListener("input", () => {
 	promptEl.style.height = "auto";
 	promptEl.style.height = Math.min(promptEl.scrollHeight, window.innerHeight * 0.32) + "px";
