@@ -90,7 +90,7 @@ provider = "openrouter"
 
 // ---- settings (browser-side only) ----------------------------------------
 const SETTINGS_KEY = "bayang.settings";
-const DEFAULT_MODEL = "google/gemma-4-31b-it:free";
+const DEFAULT_MODEL = "z-ai/glm-5.3:free";
 const GO_DEFAULT_MODEL = "deepseek-v4.1-flash";
 const GO_MODELS_URL = "https://opencode.ai/inference/go/v1/models"; // answers CORS *, no key needed
 // Guest-visible plain-HTTP host -> the https origin the page's fetch() replays it against.
@@ -99,7 +99,7 @@ const GO_MODELS_URL = "https://opencode.ai/inference/go/v1/models"; // answers C
 const FREE_ORIGIN = globalThis.__bayangFreeOrigin || "https://bayang.adhikasp.id/free";
 const FETCH_HOSTS = { "openrouter.ai": "https://openrouter.ai", "free.bayang": FREE_ORIGIN };
 const FREE_BASE_URL = "http://free.bayang/v1";
-const FREE_DEFAULT_MODEL = "google/gemma-4-31b-it:free";
+const FREE_DEFAULT_MODEL = "z-ai/glm-5.3:free";
 const FREE_EXTRA = ["openrouter/free"]; // zero-priced ids the relay also takes (no :free suffix)
 // kelir only knows its own providers: a free-trial chat is an "openrouter" session to it, with another base URL and key.
 const kelirProvider = (p) => (p === "free" ? "openrouter" : p);
